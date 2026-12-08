@@ -1,0 +1,877 @@
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+import { buildNight } from './outdoors'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
+
+/*
+  The room. We stand inside, facing an open window. She waits on the other side,
+  hands on the sill, in the wind. Everything here is built in code except her model.
+  Axes: +X = viewer's right, +Y = up, +Z = toward the viewer.
+*/
+
+const WIND = new THREE.Vector3(-1, 0, 0.3).normalize() // from the right, blowing left and a little inward
+const SILL_Y = 0.9
+const WALL_Z = 0.32 // outer face of the wall
+const WALL_D = 0.26
+const WIN_W = 0.78 // half width of the opening
+const WIN_TOP = 2.28
+
+const rnd = (a: number, b: number) => a + Math.random() * (b - a)
+const damp = (cur: number, target: number, lambda: number, dt: number) => THREE.MathUtils.lerp(cur, target, 1 - Math.exp(-lambda * dt))
+const smooth = (t: number) => t * t * (3 - 2 * t)
+
+/** second-order spring: f = natural frequency (Hz), z = damping ratio (<1 overshoots a little) */
+class Spring {
+  x: number
+  v = 0
+  constructor(x = 0) { this.x = x }
+  step(target: number, dt: number, f: number, z: number) {
+    const w = 2 * Math.PI * f
+    // two half steps keep it stable at low frame rates
+    for (let i = 0; i < 2; i++) {
+      const h = dt / 2
+      const a = w * w * (target - this.x) - 2 * z * w * this.v
+      this.v += a * h
+      this.x += this.v * h
+    }
+    return this.x
+  }
+}
+
+export interface RoomOptions {
+  onProgress?: (p: number) => void
+  onReady?: () => void
+}
+
+type Bones = Record<string, THREE.Bone>
+
+interface Arm {
+  side: 1 | -1
+  upper: THREE.Bone
+  fore: THREE.Bone
+  hand: THREE.Bone
+  tip: THREE.Object3D
+  a: number
+  b: number
+  rest: THREE.Vector3 // wrist target at rest, world
+  cur: THREE.Vector3
+}
+
+export class RoomStage {
+  readonly renderer: THREE.WebGLRenderer
+  readonly scene = new THREE.Scene()
+  readonly camera = new THREE.PerspectiveCamera(32, 1, 0.05, 400)
+  private clock = new THREE.Clock()
+  private composer!: EffectComposer
+  private bloom!: UnrealBloomPass
+  private grade!: ShaderPass
+  private raf = 0
+  private running = false
+  private disposed = false
+  private time = { value: 0 }
+  private windU = { value: new THREE.Vector3() }
+  private pointer = new THREE.Vector2()
+  private pointerS = new THREE.Vector2()
+  private dolly = 0
+  private character = new THREE.Group()
+  private bones: Bones = {}
+  private rest = new Map<THREE.Bone, THREE.Quaternion>()
+  private arms: Arm[] = []
+  private face?: THREE.Mesh
+  private blinkIdx = -1
+  private curtains: THREE.Mesh[] = []
+  // behaviour state
+  private st = {
+    sway: 0, swayT: 0, lean: 0.12, leanT: 0.12, twist: 0, twistT: 0,
+    headY: 0, headYT: 0, headX: 0, headXT: 0, tilt: 0, tiltT: 0,
+    nextShift: 2, nextGlance: 4, glanceEnd: 0,
+    nextBlink: 1.5, blink: -1, doubleBlink: false,
+    gesture: null as null | { kind: 'tap' | 'slide' | 'lift'; arm: number; t: number; dur: number },
+    nextGesture: 3.5,
+    nextSigh: 9, sighT0: -1,
+  }
+  private sp = { sway: new Spring(), lean: new Spring(0.12), twist: new Spring(), tilt: new Spring(), headY: new Spring(), headX: new Spring() }
+  private armSp: { x: Spring; y: Spring; z: Spring }[] = []
+  private headLag = new THREE.Vector2()
+  private hipsRest?: THREE.Vector3
+  private reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  constructor(private canvas: HTMLCanvasElement, private opts: RoomOptions = {}) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+    const coarse = window.matchMedia('(pointer: coarse)').matches
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2))
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.0
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+
+    this.scene.background = new THREE.Color('#05070c')
+    const sky = buildNight(this.scene, this.time)
+    // the night sky becomes the reflection source for wet and glossy surfaces
+    {
+      const pm = new THREE.PMREMGenerator(this.renderer)
+      const envScene = new THREE.Scene()
+      envScene.add(sky.clone())
+      const glowM = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.7, 0.42).multiplyScalar(6) })
+      for (const [x, z] of [[-6, -8], [4, -19], [-6, -31], [6, -44]]) {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), glowM)
+        b.position.set(x, 3.7, z)
+        envScene.add(b)
+      }
+      this.scene.environment = pm.fromScene(envScene, 0.02, 0.1, 400).texture
+      this.scene.environmentIntensity = 0.7
+      pm.dispose()
+    }
+    if (new URLSearchParams(location.search).has('noshadow')) this.renderer.shadowMap.enabled = false
+    this.buildRoom()
+    this.buildLights()
+    const q = new URLSearchParams(location.search)
+    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { samples: q.has('nomsaa') ? 0 : 4, type: THREE.HalfFloatType }))
+    this.composer.addPass(new RenderPass(this.scene, this.camera))
+    this.composer.addPass(new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); c.rgb = clamp(c.rgb, 0.0, 24.0); if (any(isnan(c.rgb))) c.rgb = vec3(0.); gl_FragColor = c; }',
+    }))
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.5, 1.25)
+    this.composer.addPass(this.bloom)
+    if (new URLSearchParams(location.search).has('nobloom')) this.bloom.enabled = false
+    this.composer.addPass(new OutputPass())
+    // camera look: cold shadows, crushed blacks, warm lamplight kept, grain, vignette, lens fringing
+    this.grade = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uTime: this.time, uRes: { value: new THREE.Vector2(1, 1) } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform vec2 uRes; varying vec2 vUv;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
+        void main(){
+          vec2 c = vUv - 0.5;
+          float r2 = dot(c, c);
+          // lens fringing toward the corners
+          vec2 off = c * r2 * 0.012;
+          vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
+          float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          // pull saturation down in the darks only
+          col = mix(vec3(l), col, mix(0.62, 1.0, smoothstep(0.15, 0.6, l)));
+          // split tone: shadows toward cold teal, highlights stay warm
+          col += vec3(-0.012, 0.006, 0.02) * (1.0 - smoothstep(0.0, 0.45, l));
+          col *= mix(vec3(0.9, 0.97, 1.04), vec3(1.03, 1.0, 0.95), smoothstep(0.35, 0.9, l));
+          // crush the floor a touch, soft shoulder
+          col = max(col - 0.012, 0.0) * 1.03;
+          // vignette
+          col *= 1.0 - smoothstep(0.12, 0.72, r2 * 1.7) * 0.55;
+          // film grain, finer and stronger in the shadows
+          float g = h(vUv * uRes + fract(uTime * 13.7) * 91.3) - 0.5;
+          col += g * mix(0.055, 0.02, smoothstep(0.0, 0.5, l));
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        }`,
+    })
+    this.composer.addPass(this.grade)
+    this.loadCharacter()
+    this.resize()
+  }
+
+  /* ---------------------------------------------------------------- outdoors */
+
+  /* ---------------------------------------------------------------- interior */
+
+  private buildRoom() {
+    const plaster = new THREE.MeshStandardMaterial({ color: '#f2f2f0', roughness: 0.95, envMapIntensity: 0.15 })
+    const paint = new THREE.MeshStandardMaterial({ color: '#f6f5f1', roughness: 0.5, envMapIntensity: 0.2 })
+
+    // window wall with the opening cut out
+    const W = 7, H = 3.2
+    const shape = new THREE.Shape()
+    shape.moveTo(-W / 2, 0); shape.lineTo(W / 2, 0); shape.lineTo(W / 2, H); shape.lineTo(-W / 2, H); shape.lineTo(-W / 2, 0)
+    const hole = new THREE.Path()
+    hole.moveTo(-WIN_W, SILL_Y); hole.lineTo(-WIN_W, WIN_TOP); hole.lineTo(WIN_W, WIN_TOP); hole.lineTo(WIN_W, SILL_Y); hole.lineTo(-WIN_W, SILL_Y)
+    shape.holes.push(hole)
+    const wall = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: WALL_D, bevelEnabled: false }), plaster)
+    wall.position.z = WALL_Z
+    wall.receiveShadow = true
+    this.scene.add(wall)
+
+    // side walls, floor and ceiling of the room (only their near edges ever show)
+    const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m)
+      b.position.set(x, y, z); b.receiveShadow = true; b.castShadow = true
+      this.scene.add(b); return b
+    }
+    const floor = new THREE.MeshStandardMaterial({ color: '#2b2622', roughness: 0.7 })
+    box(W, 0.05, 6, floor, 0, -0.025, WALL_Z + WALL_D + 3)
+    box(W, 0.05, 6, plaster, 0, H, WALL_Z + WALL_D + 3)
+    box(0.05, H, 6, plaster, -W / 2, H / 2, WALL_Z + WALL_D + 3)
+    box(0.05, H, 6, plaster, W / 2, H / 2, WALL_Z + WALL_D + 3)
+    // skirting
+    box(W, 0.12, 0.02, paint, 0, 0.06, WALL_Z + WALL_D + 0.01)
+
+    // casing around the opening, inside face
+    const zi = WALL_Z + WALL_D
+    const cw = 0.075
+    box(cw, WIN_TOP - SILL_Y + cw, 0.03, paint, -WIN_W - cw / 2, (SILL_Y + WIN_TOP + cw) / 2, zi + 0.015)
+    box(cw, WIN_TOP - SILL_Y + cw, 0.03, paint, WIN_W + cw / 2, (SILL_Y + WIN_TOP + cw) / 2, zi + 0.015)
+    box(2 * WIN_W + 2 * cw, cw, 0.03, paint, 0, WIN_TOP + cw / 2, zi + 0.015)
+    // the sill she leans on: one board through the wall, lip outside and in
+    const sill = box(2 * WIN_W + 0.2, 0.045, WALL_D + 0.16, paint, 0, SILL_Y - 0.0225 + 0.006, WALL_Z + WALL_D / 2 + 0.02)
+    sill.castShadow = true
+    box(2 * WIN_W + 0.1, 0.06, 0.02, paint, 0, SILL_Y - 0.075, zi + 0.09)
+
+    // reveal lining (inside faces of the opening)
+    box(0.02, WIN_TOP - SILL_Y, WALL_D, paint, -WIN_W + 0.01, (SILL_Y + WIN_TOP) / 2, WALL_Z + WALL_D / 2)
+    box(0.02, WIN_TOP - SILL_Y, WALL_D, paint, WIN_W - 0.01, (SILL_Y + WIN_TOP) / 2, WALL_Z + WALL_D / 2)
+    box(2 * WIN_W, 0.02, WALL_D, paint, 0, WIN_TOP - 0.01, WALL_Z + WALL_D / 2)
+
+    // two casements swung open outward
+    const frameMat = paint
+    const glass = new THREE.MeshPhysicalMaterial({ color: '#cfe0ea', roughness: 0.05, transmission: 0, transparent: true, opacity: 0.18, metalness: 0.2 })
+    for (const s of [-1, 1]) {
+      const hinge = new THREE.Group()
+      hinge.position.set(s * WIN_W, SILL_Y, WALL_Z)
+      const leaf = new THREE.Group()
+      const lw = WIN_W, lh = WIN_TOP - SILL_Y, t = 0.05
+      const bar = (w: number, h: number, x: number, y: number) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, t), frameMat); m.position.set(x, y, 0); m.castShadow = true; leaf.add(m)
+      }
+      bar(t, lh, -s * t / 2, lh / 2); bar(t, lh, -s * (lw - t / 2), lh / 2)
+      bar(lw, t, -s * lw / 2, t / 2); bar(lw, t, -s * lw / 2, lh - t / 2); bar(lw, t * 0.7, -s * lw / 2, lh * 0.62)
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(lw - t, lh - t), glass)
+      pane.position.set(-s * lw / 2, lh / 2, 0)
+      leaf.add(pane)
+      hinge.add(leaf)
+      hinge.rotation.y = s * -1.95
+      this.scene.add(hinge)
+    }
+
+    // curtain rail and two sheer curtains that breathe with the wind
+    box(2 * WIN_W + 0.9, 0.025, 0.025, new THREE.MeshStandardMaterial({ color: '#2b2622', roughness: 0.4, metalness: 0.6 }), 0, WIN_TOP + 0.16, zi + 0.12)
+    const cm = new THREE.ShaderMaterial({
+      transparent: true,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      uniforms: { uTime: this.time, uSide: { value: 1 } },
+      vertexShader: /* glsl */ `
+        uniform float uTime; uniform float uSide;
+        varying vec2 vUv; varying float vShade;
+        void main(){
+          vUv = uv;
+          vec3 p = position;
+          float hang = 1. - uv.y;                       // 0 at the rail, 1 at the hem
+          float folds = sin(uv.x * 26.) * 0.025;
+          float gust = 0.55 + 0.45 * sin(uTime * 0.9) * sin(uTime * 0.37 + 1.3);
+          float wave = sin(uTime * 1.7 + uv.y * 5. + uv.x * 3.) * 0.5 + 0.5;
+          float push = hang * hang * (0.10 + 0.16 * gust * wave);
+          p.z += folds + push * (0.9 + uSide * 0.25);
+          p.x += -push * 0.55 - hang * 0.03 * sin(uTime * 2.3 + uv.x * 9.);
+          vShade = 0.75 + 0.25 * cos(uv.x * 26.);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv; varying float vShade;
+        void main(){
+          vec3 c = vec3(0.97, 0.97, 0.98) * vShade;
+          float a = (0.22 + 0.1 * (1. - vShade)) * smoothstep(0.0, 0.02, vUv.y);
+          gl_FragColor = vec4(c, a);
+          #include <colorspace_fragment>
+        }`,
+    })
+    for (const s of [-1, 1]) {
+      const g = new THREE.PlaneGeometry(0.42, WIN_TOP + 0.14, 48, 48)
+      g.translate(0, -(WIN_TOP + 0.14) / 2, 0)
+      const m = cm.clone()
+      m.uniforms.uTime = this.time
+      m.uniforms.uSide = { value: s }
+      const c = new THREE.Mesh(g, m)
+      c.position.set(s * (WIN_W + 0.16), WIN_TOP + 0.15, zi + 0.12)
+      c.renderOrder = 5
+      this.curtains.push(c)
+      this.scene.add(c)
+    }
+
+    // things on the inner sill, quietly lived in
+    const books = [
+      { w: 0.16, h: 0.03, d: 0.22, c: '#2c3a4a' },
+      { w: 0.15, h: 0.025, d: 0.2, c: '#7a2a24' },
+      { w: 0.14, h: 0.028, d: 0.19, c: '#d6cdbd' },
+    ]
+    let y = SILL_Y + 0.006
+    books.forEach((b, i) => {
+      const m = box(b.w, b.h, b.d, new THREE.MeshStandardMaterial({ color: b.c, roughness: 0.8 }), -WIN_W + 0.2 + i * 0.006, y + b.h / 2, zi + 0.02)
+      m.rotation.y = 0.08 * (i - 1)
+      y += b.h
+    })
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.085, 24), new THREE.MeshStandardMaterial({ color: '#efe9df', roughness: 0.35 }))
+    cup.position.set(WIN_W - 0.2, SILL_Y + 0.0485, zi + 0.0)
+    cup.castShadow = true
+    this.scene.add(cup)
+  }
+
+  private buildLights() {
+    this.scene.add(new THREE.HemisphereLight('#7686a8', '#121418', 0.28))
+    // moonlight from behind-right: cool rim on her hair and shoulders, long shadows outside
+    const moon = new THREE.DirectionalLight('#9fb4e0', 1.15)
+    moon.position.set(14, 20, -40)
+    moon.target.position.set(0, 0, -12)
+    moon.castShadow = true
+    moon.shadow.mapSize.set(2048, 2048)
+    moon.shadow.camera.left = -26; moon.shadow.camera.right = 26; moon.shadow.camera.top = 30; moon.shadow.camera.bottom = -6
+    moon.shadow.camera.far = 80
+    moon.shadow.bias = -0.0003
+    moon.shadow.normalBias = 0.03
+    this.scene.add(moon, moon.target)
+    // warm light from the room falling through the window onto her face
+    const room = new THREE.DirectionalLight('#fff0e2', 1.7)
+    room.position.set(-2.0, 2.5, 2.2)
+    room.target.position.set(0, 1.2, 0)
+    this.scene.add(room, room.target)
+    // the lamp inside, lighting the white walls
+    const lamp = new THREE.PointLight('#fff1e0', 3.2, 5.2, 1.6)
+    lamp.position.set(-1.7, 2.5, 2.4)
+    this.scene.add(lamp)
+    const fill = new THREE.PointLight('#f3f1ee', 0.35, 5, 1.5)
+    fill.position.set(1.4, 1.4, 2.8)
+    this.scene.add(fill)
+  }
+
+  /* ---------------------------------------------------------------- her */
+
+  private loadCharacter() {
+    const loader = new GLTFLoader()
+    loader.setMeshoptDecoder(MeshoptDecoder)
+    const onLoad = (gltf: { scene: THREE.Group }) => {
+        if (this.disposed) return
+        const root = gltf.scene
+        root.rotation.y = Math.PI // face the room
+        this.character.add(root)
+        this.character.position.set(0, 0, 0)
+        this.scene.add(this.character)
+        this.character.updateMatrixWorld(true)
+
+        root.traverse((o) => {
+          if ((o as THREE.Bone).isBone) this.bones[o.name] = o as THREE.Bone
+          const m = o as THREE.Mesh
+          if (!m.isMesh) return
+          m.castShadow = true
+          m.receiveShadow = true
+          m.frustumCulled = false
+          const src = m.material as THREE.MeshStandardMaterial
+          const name = src.name
+          // cel shading: two soft bands of light, no specular, no grain
+          const mat = new THREE.MeshToonMaterial({ name, color: src.color, map: src.map, gradientMap: this.toonRamp, side: src.side })
+          m.material = mat
+          src.dispose()
+          if (name === 'Body') mat.color.setRGB(0.98, 0.93, 0.93)
+          // the face keeps clean anime shading; everything else takes the night's shadows
+          m.receiveShadow = name !== 'Face'
+          if (mat.map) {
+            mat.map.anisotropy = 8
+            mat.emissiveMap = mat.map
+            mat.emissive = new THREE.Color(1, 1, 1)
+            // less self-light than before, so the room, the moon and the lamps can actually be seen on her
+            mat.emissiveIntensity = name === 'Face' ? 0.26 : name === 'Body' ? 0.18 : name === '黑衣袖' ? 0.05 : name === 'Skirt' ? 0.08 : 0.08
+          } else {
+            mat.emissive = mat.color.clone()
+            mat.emissiveIntensity = name === 'Shirt' ? 0.35 : 0.04
+          }
+          if (name === 'Shirt' || name === 'Tie') {
+            mat.polygonOffset = true; mat.polygonOffsetFactor = -6; mat.polygonOffsetUnits = -6
+            m.renderOrder = name === 'Tie' ? 3 : 2
+          }
+          if (name === 'Tears') {
+            m.visible = false
+          } else {
+            mat.transparent = false; mat.alphaTest = 0.5; mat.depthWrite = true
+          }
+          if (name === 'Hair' || name === '头发') this.windHair(mat)
+          if (name === 'Face') {
+            this.face = m
+            this.blinkIdx = m.morphTargetDictionary?.blink ?? -1
+            this.blinkFace(mat)
+          }
+          this.litChar(mat, name)
+          mat.needsUpdate = true
+        })
+        for (const b of Object.values(this.bones)) this.rest.set(b, b.quaternion.clone())
+
+        // wind direction in the model's own (bind) space
+        const inv = new THREE.Quaternion()
+        root.getWorldQuaternion(inv).invert()
+        this.windU.value.copy(WIND).applyQuaternion(inv)
+
+        this.setupArms()
+        this.opts.onProgress?.(1)
+        this.opts.onReady?.()
+    }
+    // the model ships as base64 inside a JSON file; read it with real byte progress
+    const EXPECTED = 5_420_000
+    ;(async () => {
+      const res = await fetch('./matina.json')
+      const total = Number(res.headers.get('content-length')) || EXPECTED
+      const reader = res.body!.getReader()
+      const chunks: Uint8Array[] = []
+      let got = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        chunks.push(value); got += value.length
+        this.opts.onProgress?.(Math.min(0.97, got / total))
+      }
+      const text = new TextDecoder().decode(await new Blob(chunks as BlobPart[]).arrayBuffer())
+      const b64 = (JSON.parse(text) as { glb: string }).glb
+      const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+      loader.parse(bin.buffer, './', onLoad, (err) => console.error(err))
+    })().catch((err) => console.error(err))
+  }
+
+  /** Light on her: a cool moon rim and a warm lamp rim on the silhouette, a sheen band on the hair,
+      a soft skin sheen, and colour bleeding into the shadow side. Chained after any earlier hook. */
+  private MOON_W = new THREE.Vector3(14, 20, -40).normalize()
+  private LAMP_W = new THREE.Vector3(-4.6, 2.5, -8).normalize()
+  private ROOM_W = new THREE.Vector3(-2.0, 1.3, 2.2).normalize()
+  private rimU = {
+    uMoonV: { value: new THREE.Vector3() },
+    uLampV: { value: new THREE.Vector3() },
+    uRoomV: { value: new THREE.Vector3() },
+    uLampI: { value: 1 },
+  }
+  private litChar(mat: THREE.Material, name: string) {
+    const prev = mat.onBeforeCompile.bind(mat)
+    const prevKey = mat.customProgramCacheKey.bind(mat)
+    const kind = name === 'Hair' || name === '头发' ? 2 : name === 'Face' || name === 'Body' ? 1 : 0
+    mat.onBeforeCompile = (sh, r) => {
+      prev(sh, r)
+      Object.assign(sh.uniforms, this.rimU)
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uMoonV; uniform vec3 uLampV; uniform vec3 uRoomV; uniform float uLampI;')
+        .replace(
+          '#include <opaque_fragment>',
+          /* glsl */ `{
+            vec3 N = normalize(normal);
+            vec3 V = normalize(vViewPosition);
+            V = -V;
+            float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
+            // backlight rims: only where the surface turns toward the light behind her
+            float moonRim = fres * smoothstep(-0.25, 0.6, dot(N, uMoonV));
+            float lampRim = fres * smoothstep(-0.2, 0.7, dot(N, uLampV));
+            vec3 rim = vec3(0.55, 0.68, 0.95) * moonRim * 1.6 + vec3(1.0, 0.66, 0.36) * lampRim * 1.0 * uLampI;
+            outgoingLight += rim * (0.35 + 0.65 * diffuseColor.rgb);
+            // room light: sheen band on hair, soft highlight on skin
+            vec3 H = normalize(uRoomV + V);
+            float nh = clamp(dot(N, H), 0.0, 1.0);
+            ${kind === 2 ? 'outgoingLight += vec3(1.0, 0.95, 0.9) * smoothstep(0.86, 0.95, nh) * 0.22;' : ''}
+            ${kind === 1 ? 'outgoingLight += vec3(1.0, 0.9, 0.85) * pow(nh, 28.0) * 0.12;' : ''}
+            // form shading toward the room light: a soft anime terminator, cool blue night on the far side
+            float ndl = dot(N, uRoomV);
+            float lit = smoothstep(-0.05, 0.35, ndl);
+            vec3 shade = mix(vec3(${kind === 1 ? '0.74, 0.70, 0.86' : '0.56, 0.6, 0.78'}), vec3(1.04, 1.0, 0.96), lit);
+            outgoingLight *= shade;
+          }
+          #include <opaque_fragment>`,
+        )
+    }
+    mat.customProgramCacheKey = () => prevKey() + '|lit' + kind
+  }
+
+  /** Hair: bend the strands away from the wind, more toward the tips. Done before skinning. */
+  private windHair(mat: THREE.Material) {
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = this.time
+      sh.uniforms.uWind = this.windU
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind;')
+        .replace(
+          '#include <skinning_vertex>',
+          /* glsl */ `#include <skinning_vertex>
+          {
+            // after skinning: real model-space metres (positions are quantized before this)
+            vec3 p = transformed;
+            // distance below the crown, and how far out from the head the point sits
+            float below = clamp((1.40 - p.y) / 0.78, 0., 1.);
+            float out_ = clamp(length(p.xz) / 0.12, 0., 1.);
+            float w = below * below * (0.35 + 0.65 * out_);
+            // pieces that sit on the face (blush and fringe shadow) stay put
+            vec2 tu = vMapUv;
+            float facePiece = step(0.13, tu.x) * step(tu.x, 0.44) * step(0.51, tu.y) * step(tu.y, 0.74);
+            float faceZone = smoothstep(0.035, 0.07, -p.z) * smoothstep(1.22, 1.27, p.y) * (1. - smoothstep(0.07, 0.11, abs(p.x)));
+            w *= (1. - facePiece) * (1. - faceZone * 0.85);
+            // everything hugging the head (fringe, side locks around the face) barely moves
+            float nearHead = (1. - smoothstep(0.13, 0.21, length(p.xz - vec2(0., -0.03)))) * smoothstep(1.13, 1.27, p.y);
+            w *= 1. - 0.94 * nearHead;
+            float gust = 0.6 + 0.4 * sin(uTime * 0.9) * sin(uTime * 0.37 + 1.3);
+            float flutter = sin(uTime * 3.1 + p.y * 11. + p.x * 7.) * 0.5 + sin(uTime * 5.3 + p.y * 23.) * 0.25;
+            vec3 side = normalize(cross(uWind, vec3(0., 1., 0.)) + 1e-4);
+            transformed += uWind * w * (0.15 + 0.12 * gust * (0.7 + 0.3 * sin(uTime * 1.3 + p.y * 4.)));
+            transformed += side * w * 0.045 * flutter;
+            transformed.y += w * 0.03 * gust;
+          }`,
+        )
+    }
+    mat.customProgramCacheKey = () => 'wind-hair'
+  }
+
+  /** Eyes: while the lids are down, paint the iris and white with skin. */
+  private blinkFace(mat: THREE.Material) {
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uBlink = this.blinkU
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uBlink;')
+        .replace(
+          '#include <map_fragment>',
+          /* glsl */ `#include <map_fragment>
+          {
+            vec2 u = vMapUv;
+            float eye = step(0.73, u.y) * (step(u.x, 0.40) + step(0.60, u.x));
+            eye = max(eye, step(0.63, u.y) * step(u.y, 0.73) * step(0.28, u.x) * step(u.x, 0.72));
+            vec4 skin = texture2D(map, vec2(0.30, 0.16));
+            diffuseColor.rgb = mix(diffuseColor.rgb, skin.rgb * 0.93, eye * uBlink);
+          }`,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          /* glsl */ `#include <emissivemap_fragment>
+          {
+            vec2 u = vEmissiveMapUv;
+            float eye = step(0.73, u.y) * (step(u.x, 0.40) + step(0.60, u.x));
+            eye = max(eye, step(0.63, u.y) * step(u.y, 0.73) * step(0.28, u.x) * step(u.x, 0.72));
+            vec3 sk = texture2D(emissiveMap, vec2(0.30, 0.16)).rgb * emissive;
+            totalEmissiveRadiance = mix(totalEmissiveRadiance, sk * 0.93, eye * uBlink);
+          }`,
+        )
+    }
+    mat.customProgramCacheKey = () => 'blink-face'
+  }
+  private blinkU = { value: 0 }
+  private toonRamp = (() => {
+    const d = new Uint8Array([78, 78, 78, 255, 160, 160, 160, 255, 236, 236, 236, 255, 255, 255, 255, 255])
+    const t = new THREE.DataTexture(d, 4, 1, THREE.RGBAFormat)
+    t.minFilter = THREE.LinearFilter
+    t.magFilter = THREE.LinearFilter
+    t.generateMipmaps = false
+    t.needsUpdate = true
+    return t
+  })()
+
+  private setupArms() {
+    const B = this.bones
+    for (const [suf, side] of [['L', 1], ['R', -1]] as const) {
+      const upper = B[`upperarm${suf}`] ?? B[`upperarm.${suf}`]
+      const fore = B[`forearm${suf}`] ?? B[`forearm.${suf}`]
+      const hand = B[`hand${suf}`] ?? B[`hand.${suf}`]
+      if (!upper || !fore || !hand) continue
+      const pu = upper.getWorldPosition(new THREE.Vector3())
+      const pf = fore.getWorldPosition(new THREE.Vector3())
+      const ph = hand.getWorldPosition(new THREE.Vector3())
+      // hand tip: continue the forearm line by the hand length (0.16)
+      const dir = ph.clone().sub(pf).normalize()
+      const tipW = ph.clone().addScaledVector(dir, 0.16).add(new THREE.Vector3(0, -0.03, 0))
+      const tip = new THREE.Object3D()
+      hand.add(tip)
+      tip.position.copy(hand.worldToLocal(tipW.clone()))
+      // her left hand is on the viewer's right after she turns to face us
+      const sx = Math.sign(pu.x) || side
+      const restW = new THREE.Vector3(sx * 0.23, SILL_Y + 0.036, WALL_Z + 0.04)
+      this.arms.push({ side, upper, fore, hand, tip, a: pu.distanceTo(pf), b: pf.distanceTo(ph), rest: restW, cur: restW.clone() })
+      this.armSp.push({ x: new Spring(restW.x), y: new Spring(restW.y), z: new Spring(restW.z) })
+    }
+  }
+
+  /* ---------------------------------------------------------------- motion */
+
+  private q = new THREE.Quaternion()
+  private v3 = new THREE.Vector3()
+
+  /** rotate a bone about a world axis */
+  private turn(b: THREE.Bone | undefined, axis: THREE.Vector3, ang: number) {
+    if (!b || !ang) return
+    const pw = new THREE.Quaternion()
+    b.parent!.getWorldQuaternion(pw)
+    const bw = pw.clone().multiply(b.quaternion)
+    this.q.setFromAxisAngle(axis, ang)
+    bw.premultiply(this.q)
+    b.quaternion.copy(pw.invert().multiply(bw))
+    b.updateMatrixWorld(true)
+  }
+
+  /** rotate bone so that `from` (a world point it carries) points toward `to` */
+  private aim(b: THREE.Bone, from: THREE.Vector3, to: THREE.Vector3) {
+    const o = b.getWorldPosition(this.v3)
+    const a = from.clone().sub(o).normalize()
+    const c = to.clone().sub(o).normalize()
+    this.q.setFromUnitVectors(a, c)
+    const pw = new THREE.Quaternion()
+    b.parent!.getWorldQuaternion(pw)
+    const bw = pw.clone().multiply(b.quaternion)
+    bw.premultiply(this.q)
+    b.quaternion.copy(pw.invert().multiply(bw))
+    b.updateMatrixWorld(true)
+  }
+
+  private solveArm(arm: Arm, wrist: THREE.Vector3, tipTarget: THREE.Vector3, pole: THREE.Vector3) {
+    const S = arm.upper.getWorldPosition(new THREE.Vector3())
+    const d0 = wrist.clone().sub(S)
+    let d = d0.length()
+    const { a, b } = arm
+    d = THREE.MathUtils.clamp(d, Math.abs(a - b) + 1e-3, a + b - 1e-3)
+    const axis = d0.normalize()
+    const x = (a * a - b * b + d * d) / (2 * d)
+    const h = Math.sqrt(Math.max(a * a - x * x, 0))
+    const p = pole.clone().addScaledVector(axis, -pole.dot(axis)).normalize()
+    const E = S.clone().addScaledVector(axis, x).addScaledVector(p, h)
+    const W = S.clone().addScaledVector(axis, d)
+    this.aim(arm.upper, arm.fore.getWorldPosition(new THREE.Vector3()), E)
+    this.aim(arm.fore, arm.hand.getWorldPosition(new THREE.Vector3()), W)
+    this.aim(arm.hand, arm.tip.getWorldPosition(new THREE.Vector3()), tipTarget)
+  }
+
+  /* A living idle. Nothing is keyed: slow layered noise keeps every joint drifting,
+     springs carry each change of pose with a little overshoot, and the head follows
+     the chest a beat late. Every few seconds she picks something new to do. */
+
+  private behave(t: number, dt: number) {
+    const s = this.st
+    // weight shift: lean, sway, twist and a small drop of the hips
+    if (t > s.nextShift) {
+      s.swayT = rnd(-1, 1) * 0.055
+      s.leanT = rnd(0.07, 0.16)
+      s.twistT = rnd(-1, 1) * 0.07
+      s.tiltT = rnd(-1, 1) * 0.08 - s.swayT * 0.6
+      s.nextShift = t + rnd(4, 8)
+    }
+    // glances: mostly at us, sometimes out at the wind, down at the sill, or the other way
+    if (t > s.nextGlance) {
+      const r = Math.random()
+      if (r < 0.4) { s.headYT = rnd(0.16, 0.3); s.headXT = rnd(-0.06, 0.03) }
+      else if (r < 0.65) { s.headYT = rnd(-0.1, 0.1); s.headXT = rnd(0.14, 0.22) }
+      else { s.headYT = rnd(-0.22, -0.1); s.headXT = rnd(-0.04, 0.04) }
+      s.glanceEnd = t + rnd(1.6, 3.4)
+      s.nextGlance = t + rnd(5, 10)
+      // people blink when their eyes travel
+      if (s.blink < 0 && Math.random() < 0.7) s.nextBlink = t + 0.05
+    }
+    if (t > s.glanceEnd && s.glanceEnd > 0) { s.headYT = rnd(-0.05, 0.05); s.headXT = rnd(-0.02, 0.03); s.glanceEnd = 0 }
+    // a sigh now and then: one deep breath, shoulders up, head drops and comes back
+    if (t > s.nextSigh) { s.sighT0 = t; s.nextSigh = t + rnd(14, 26) }
+
+    const sp = this.sp
+    sp.sway.step(s.swayT, dt, 1.1, 0.75)
+    sp.lean.step(s.leanT, dt, 0.9, 0.8)
+    sp.twist.step(s.twistT, dt, 1.0, 0.7)
+    sp.tilt.step(s.tiltT, dt, 1.4, 0.6)
+    sp.headY.step(s.headYT, dt, 2.2, 0.62)
+    sp.headX.step(s.headXT, dt, 2.2, 0.62)
+
+    // blinking
+    if (s.blink < 0 && t > s.nextBlink) { s.blink = 0; s.doubleBlink = Math.random() < 0.2 }
+    let lid = 0
+    if (s.blink >= 0) {
+      s.blink += dt
+      const T = 0.17
+      const k = s.blink / T
+      lid = k < 0.4 ? smooth(k / 0.4) : smooth(Math.max(0, 1 - (k - 0.4) / 0.6))
+      if (s.blink > T) {
+        if (s.doubleBlink) { s.doubleBlink = false; s.blink = -1; s.nextBlink = t + 0.1 }
+        else { s.blink = -1; s.nextBlink = t + rnd(2.4, 5.8) }
+      }
+    }
+    this.blinkU.value = lid
+    if (this.face && this.blinkIdx >= 0) this.face.morphTargetInfluences![this.blinkIdx] = lid
+
+    // hand gestures
+    if (!s.gesture && t > s.nextGesture) {
+      const r = Math.random()
+      const kind = r < 0.38 ? 'tap' : r < 0.72 ? 'slide' : 'lift'
+      s.gesture = { kind, arm: Math.random() < 0.5 ? 0 : 1, t: 0, dur: kind === 'tap' ? 1.5 : kind === 'slide' ? 3.0 : 3.6 }
+      s.nextGesture = t + s.gesture.dur + rnd(3, 7)
+    }
+  }
+
+  private pose(t: number, dt: number) {
+    const B = this.bones
+    const get = (n: string) => B[n] ?? B[n.replace('.', '')]
+    for (const [b, q] of this.rest) b.quaternion.copy(q)
+    const hips = get('hips')
+    if (hips) {
+      if (!this.hipsRest) this.hipsRest = hips.position.clone()
+      hips.position.copy(this.hipsRest)
+    }
+    this.character.updateMatrixWorld(true)
+
+    const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1)
+    const s = this.st
+    const sp = this.sp
+    // slow organic drift: sums of sines at unrelated rates never line up into a loop
+    const n = (a: number, b: number, c: number, o: number) => Math.sin(t * a + o) * 0.5 + Math.sin(t * b + o * 1.7) * 0.3 + Math.sin(t * c + o * 2.3) * 0.2
+    // breath: quicker in, slower out; a sigh doubles it once
+    const cyc = (t % 4.6) / 4.6
+    let breath = cyc < 0.4 ? smooth(cyc / 0.4) : 1 - smooth((cyc - 0.4) / 0.6)
+    const sighK = s.sighT0 > 0 ? Math.max(0, 1 - Math.abs(t - s.sighT0 - 1.6) / 1.6) : 0
+    breath = breath * (1 + sighK * 1.6)
+
+    const sway = sp.sway.x + n(0.31, 0.53, 0.97, 1) * 0.012
+    const lean = sp.lean.x + n(0.23, 0.41, 0.83, 4) * 0.012
+    const twist = sp.twist.x + n(0.27, 0.49, 0.71, 7) * 0.015
+
+    // the whole upper body: hips drop and slide a little with the sway
+    if (hips) {
+      hips.position.x += sway * 0.02 / (hips.parent?.getWorldScale(new THREE.Vector3()).x || 1)
+    }
+    this.turn(hips, X, lean)
+    this.turn(hips, Z, sway)
+    this.turn(get('spine'), Y, twist * 0.6)
+    this.turn(get('spine'), X, 0.03 + breath * 0.012)
+    this.turn(get('chest'), Y, twist * 0.4)
+    this.turn(get('chest'), X, -0.05 + breath * 0.02 - sighK * 0.02)
+    this.turn(get('chest'), Z, -sway * 0.55)
+    // head trails the body: use the lagged springs, plus its own small drift
+    this.headLag.x = damp(this.headLag.x, sway, 3, dt)
+    this.headLag.y = damp(this.headLag.y, twist, 3, dt)
+    this.turn(get('neck'), X, -lean * 0.55 + sp.headX.x * 0.4 + sighK * 0.08)
+    this.turn(get('neck'), Y, sp.headY.x * 0.45 - this.headLag.y * 0.5)
+    this.turn(get('head'), Y, sp.headY.x * 0.55 + n(0.37, 0.61, 1.13, 11) * 0.025)
+    this.turn(get('head'), X, sp.headX.x * 0.6 + n(0.29, 0.67, 1.31, 13) * 0.02 - breath * 0.008)
+    this.turn(get('head'), Z, sp.tilt.x - this.headLag.x * 0.5 + n(0.19, 0.43, 0.77, 17) * 0.02)
+    for (const sd of ['L', 'R']) this.turn(get(`shoulder.${sd}`), Z, (sd === 'L' ? 1 : -1) * (breath * 0.012 + sighK * 0.03))
+
+    // arms: wrists on the sill, carried by springs so every move has follow-through
+    const g = s.gesture
+    if (g) g.t += dt
+    this.arms.forEach((arm, i) => {
+      const sx = Math.sign(arm.rest.x)
+      const w = arm.rest.clone()
+      // hands never sit perfectly still on the sill
+      w.x += n(0.21, 0.37, 0.59, 20 + i * 5) * 0.012
+      w.z += n(0.17, 0.33, 0.51, 30 + i * 5) * 0.015
+      let tipLift = 0
+      let waving = 0
+      if (g && g.arm === i) {
+        const k = g.t / g.dur
+        if (g.kind === 'tap') {
+          const env = Math.sin(Math.min(k, 1) * Math.PI)
+          tipLift = Math.max(0, Math.sin(k * Math.PI * 4)) * 0.03 * env
+        } else if (g.kind === 'slide') {
+          const env = smooth(Math.min(1, k / 0.35)) * smooth(Math.min(1, (1 - k) / 0.35))
+          w.x += -sx * 0.08 * env
+          w.z += 0.035 * env
+        } else {
+          const env = smooth(Math.min(1, k / 0.25)) * smooth(Math.min(1, (1 - k) / 0.25))
+          w.lerp(new THREE.Vector3(sx * 0.2, 1.1, 0.24), env)
+          waving = env
+        }
+        if (g.t > g.dur) s.gesture = null
+      }
+      const spg = this.armSp[i]
+      spg.x.step(w.x, dt, 3.2, 0.72); spg.y.step(w.y, dt, 3.2, 0.72); spg.z.step(w.z, dt, 3.2, 0.72)
+      arm.cur.set(spg.x.x, spg.y.x, spg.z.x)
+      const lifted = arm.cur.y - arm.rest.y
+      const tip = arm.cur.clone().add(new THREE.Vector3(-sx * 0.1, -0.012 + tipLift, 0.11))
+      if (lifted > 0.05) {
+        const wv = waving * Math.sin(t * 8.5) * 0.06
+        tip.copy(arm.cur).add(new THREE.Vector3(-sx * 0.02 + wv, 0.15, 0.03))
+      }
+      // elbows drift out and back with the sway, so the arms never lock
+      const pole = new THREE.Vector3(sx * (1 + sway * 4 * sx), -0.6, -0.8 + n(0.25, 0.45, 0.7, 40 + i) * 0.15)
+      this.solveArm(arm, arm.cur, tip, pole)
+    })
+  }
+
+  /* ---------------------------------------------------------------- frame */
+
+  /** if the device struggles, step quality down once or twice instead of stuttering */
+  private perf = { acc: 0, n: 0, level: 0, since: 0 }
+  private adapt(raw: number) {
+    const p = this.perf
+    if (p.level >= 2 || this.time.value < 3) return
+    p.acc += raw; p.n++
+    if (p.acc < 2) return
+    const avg = p.acc / p.n
+    p.acc = 0; p.n = 0
+    if (avg > 1 / 32) {
+      p.level++
+      if (p.level === 1) {
+        this.renderer.setPixelRatio(1)
+        this.bloom.enabled = false
+      } else {
+        this.renderer.shadowMap.enabled = false
+        this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true })
+      }
+      this.resize()
+    }
+  }
+
+  setPointer(x: number, y: number) {
+    this.pointer.set(x, y)
+  }
+  setDolly(v: number) {
+    this.dolly = v
+  }
+
+  resize() {
+    const w = this.canvas.clientWidth || window.innerWidth
+    const h = this.canvas.clientHeight || window.innerHeight
+    this.renderer.setSize(w, h, false)
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio())
+      this.composer.setSize(w, h)
+      this.bloom.resolution.set(w / 2, h / 2)
+      this.grade.uniforms.uRes.value.set(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio())
+    }
+    this.camera.aspect = w / h
+    // keep her and the window in frame on narrow screens
+    const portrait = w / h < 0.9
+    this.camera.fov = portrait ? 40 : 32
+    this.camera.updateProjectionMatrix()
+  }
+
+  private frame = () => {
+    if (!this.running) return
+    this.raf = requestAnimationFrame(this.frame)
+    const raw = this.clock.getDelta()
+    const dt = Math.min(raw, 0.05)
+    this.adapt(raw)
+    const t = this.reduced ? this.time.value : this.time.value + dt
+    if (new URLSearchParams(location.search).has('noadapt')) this.perf.level = 9
+    this.time.value = t
+
+    if (this.bones.hips) {
+      this.behave(t, dt)
+      this.pose(t, dt)
+    }
+
+    // camera: standing in the room, a little parallax with the pointer, a slow dolly toward the window on scroll
+    this.pointerS.x = damp(this.pointerS.x, this.pointer.x, 2.5, dt)
+    this.pointerS.y = damp(this.pointerS.y, this.pointer.y, 2.5, dt)
+    const portrait = this.camera.aspect < 0.9
+    const dist = (portrait ? 2.15 : 2.7) - this.dolly * (portrait ? 0.5 : 0.8)
+    this.camera.position.set(this.pointerS.x * 0.14, 1.34 + this.pointerS.y * 0.05, dist)
+    this.camera.lookAt(this.pointerS.x * 0.04, portrait ? 1.13 : 1.17, 0)
+    this.camera.updateMatrixWorld()
+    {
+      const vm = this.camera.matrixWorldInverse
+      const toV = (v: THREE.Vector3, out: THREE.Vector3) => out.copy(v).transformDirection(vm)
+      toV(this.MOON_W, this.rimU.uMoonV.value)
+      toV(this.LAMP_W, this.rimU.uLampV.value)
+      toV(this.ROOM_W, this.rimU.uRoomV.value)
+    }
+    this.composer.render()
+  }
+
+  start() {
+    if (this.running || this.disposed) return
+    this.running = true
+    this.clock.getDelta()
+    this.frame()
+  }
+  stop() {
+    this.running = false
+    cancelAnimationFrame(this.raf)
+  }
+  dispose() {
+    this.stop()
+    this.disposed = true
+    this.renderer.dispose()
+  }
+}
