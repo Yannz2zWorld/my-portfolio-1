@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
-import { buildNight } from './outdoors'
+import { buildNight, intro, isMobile } from './outdoors'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -46,6 +46,8 @@ class Spring {
 export interface RoomOptions {
   onProgress?: (p: number) => void
   onReady?: () => void
+  /** the GPU gave up (common on weak phones); the page shows a still instead */
+  onLost?: () => void
 }
 
 type Bones = Record<string, THREE.Bone>
@@ -99,6 +101,7 @@ export class RoomStage {
   private armSp: { x: Spring; y: Spring; z: Spring }[] = []
   private headLag = new THREE.Vector2()
   private hipsRest?: THREE.Vector3
+  private greeted = false
   private reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
   constructor(private canvas: HTMLCanvasElement, private opts: RoomOptions = {}) {
@@ -106,6 +109,11 @@ export class RoomStage {
     const coarse = window.matchMedia('(pointer: coarse)').matches
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault()
+      this.stop()
+      this.opts.onLost?.()
+    })
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.0
     this.renderer.shadowMap.enabled = true
@@ -132,7 +140,7 @@ export class RoomStage {
     this.buildRoom()
     this.buildLights()
     const q = new URLSearchParams(location.search)
-    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { samples: q.has('nomsaa') ? 0 : 4, type: THREE.HalfFloatType }))
+    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { samples: q.has('nomsaa') || isMobile ? 0 : 4, type: THREE.HalfFloatType }))
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.composer.addPass(new ShaderPass({
       uniforms: { tDiffuse: { value: null } },
@@ -317,7 +325,7 @@ export class RoomStage {
     moon.position.set(14, 20, -40)
     moon.target.position.set(0, 0, -12)
     moon.castShadow = true
-    moon.shadow.mapSize.set(2048, 2048)
+    moon.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048)
     moon.shadow.camera.left = -26; moon.shadow.camera.right = 26; moon.shadow.camera.top = 30; moon.shadow.camera.bottom = -6
     moon.shadow.camera.far = 80
     moon.shadow.bias = -0.0003
@@ -405,6 +413,10 @@ export class RoomStage {
         this.setupArms()
         this.opts.onProgress?.(1)
         this.opts.onReady?.()
+        // the opening: start from the dark at the back of the room
+        intro.start = this.time.value
+        this.st.nextGesture = 1e9
+        this.st.nextGlance = this.time.value + 2.2
     }
     // the model ships as base64 inside a JSON file; read it with real byte progress
     const EXPECTED = 5_420_000
@@ -845,8 +857,22 @@ export class RoomStage {
     this.pointerS.x = damp(this.pointerS.x, this.pointer.x, 2.5, dt)
     this.pointerS.y = damp(this.pointerS.y, this.pointer.y, 2.5, dt)
     const portrait = this.camera.aspect < 0.9
-    const dist = (portrait ? 2.15 : 2.7) - this.dolly * (portrait ? 0.5 : 0.8)
-    this.camera.position.set(this.pointerS.x * 0.14, 1.34 + this.pointerS.y * 0.05, dist)
+    // opening: lights come up from black while the camera glides from the back of the room to the window
+    const ik = intro.start < 0 ? 0 : Math.min(1, (t - intro.start) / 3.6)
+    const glide = 1 - Math.pow(1 - ik, 3)
+    const lightUp = intro.start < 0 ? 0 : Math.min(1, (t - intro.start) / 1.8)
+    this.renderer.toneMappingExposure = 0.06 + 0.94 * smooth(lightUp)
+    if (ik > 0.8 && !this.greeted) {
+      // she notices you: looks straight over, then a small wave
+      this.greeted = true
+      this.st.headYT = 0; this.st.headXT = -0.03; this.st.glanceEnd = 0
+      this.st.nextGlance = t + 4
+      this.st.gesture = { kind: 'lift', arm: 1, t: 0, dur: 3.2 }
+      this.st.nextGesture = t + 9
+      this.st.nextBlink = t + 0.2
+    }
+    const dist = (portrait ? 2.15 : 2.7) - this.dolly * (portrait ? 0.5 : 0.8) + (1 - glide) * (portrait ? 1.8 : 2.2)
+    this.camera.position.set(this.pointerS.x * 0.14, 1.34 + this.pointerS.y * 0.05 + (1 - glide) * 0.22, dist)
     this.camera.lookAt(this.pointerS.x * 0.04, portrait ? 1.13 : 1.17, 0)
     this.camera.updateMatrixWorld()
     {

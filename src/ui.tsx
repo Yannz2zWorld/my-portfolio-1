@@ -3,6 +3,8 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 
 gsap.registerPlugin(ScrollTrigger)
+// the 3D scene can make frames uneven; keep text animations on real time instead of slowing them down
+gsap.ticker.lagSmoothing(0)
 export { gsap, ScrollTrigger }
 
 export const reduced = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches

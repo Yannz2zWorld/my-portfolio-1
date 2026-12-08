@@ -13,6 +13,10 @@ const rand = (() => {
 })()
 const r = (a: number, b: number) => a + rand() * (b - a)
 
+/** shared with the stage: when the opening starts, and how heavy the device can go */
+export const intro = { start: -1 }
+export const isMobile = typeof window !== 'undefined' && (window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600)
+
 export const MOON_DIR = new THREE.Vector3(0.3, 0.3, -1).normalize()
 
 export function buildNight(scene: THREE.Scene, time: { value: number }) {
@@ -166,7 +170,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
       seen.add(mat)
       const m = mat as THREE.MeshStandardMaterial
       if (m.name === 'Needles') {
-        m.alphaTest = 0.4; m.alphaToCoverage = true; m.transparent = false; m.side = THREE.DoubleSide
+        m.alphaTest = 0.4; m.alphaToCoverage = !isMobile; m.transparent = false; m.side = THREE.DoubleSide
         m.color.setRGB(1.6, 1.8, 1.65)
         m.emissive.set('#0b1712'); m.emissiveMap = m.map; m.emissiveIntensity = 0.9
       }
@@ -285,12 +289,13 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
       }`,
   })
   const glow = glowTex()
-  lamps.forEach((l) => {
+  lamps.forEach((l, i) => {
     const x = roadX(l.z) + l.side * 3.0
     const pos = new THREE.Vector3(x, 3.72, l.z)
+    // only the two nearest lamps are real lights: phones have a hard limit on lights per shader
     const light = new THREE.PointLight('#ffb06a', 22, 13, 1.7)
     light.position.copy(pos)
-    scene.add(light)
+    if (i < 2) scene.add(light)
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: '#ffb866', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.6, fog: false }))
     halo.scale.set(2.2, 2.2, 1)
     halo.position.copy(pos)
@@ -303,16 +308,24 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
     cone.position.copy(pos)
     cone.renderOrder = 4
     scene.add(cone)
-    if (l.flick) {
-      // a failing tube: steady most of the time, then a burst of stutters
-      halo.onBeforeRender = () => {
-        const t = time.value
-        const burst = Math.sin(t * 0.43) > 0.72 ? 1 : 0
-        const st = burst ? (Math.sin(t * 37) * Math.sin(t * 23.3) > 0.1 ? 1 : 0.08) : 0.92 + 0.08 * Math.sin(t * 9.1)
-        light.intensity = 22 * st
-        halo.material.opacity = 0.6 * st
-        m.uniforms.uI.value = st
+    // every lamp stays dark until the opening, then stutters on, nearest first;
+    // one of them is failing and keeps stuttering afterwards
+    halo.onBeforeRender = () => {
+      const t = time.value
+      let on = 0
+      if (intro.start >= 0) {
+        const k = (t - intro.start - 0.9 - i * 0.32) / 0.45
+        on = k <= 0 ? 0 : k >= 1 ? 1 : (Math.sin(k * 40 + i) > -0.2 ? k : 0.05)
       }
+      let st = 1
+      if (l.flick) {
+        const burst = Math.sin(t * 0.43) > 0.72 ? 1 : 0
+        st = burst ? (Math.sin(t * 37) * Math.sin(t * 23.3) > 0.1 ? 1 : 0.08) : 0.92 + 0.08 * Math.sin(t * 9.1)
+      }
+      const v = on * st
+      light.intensity = 22 * v
+      halo.material.opacity = 0.6 * v
+      m.uniforms.uI.value = v
     }
   })
 
@@ -344,12 +357,6 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
     scene.add(mist)
   }
 
-  for (const [x, z] of [[-8.0, -12.3], [9.0, -16.3]]) {
-    const porch = new THREE.PointLight('#ffb070', 5, 6, 1.8)
-    porch.position.set(x, 2.6, z)
-    scene.add(porch)
-  }
-
   // pines: detailed near the clearing, light versions deep in the forest
   const near: Record<string, THREE.Matrix4[]> = { Pine_A: [], Pine_B: [], Pine_C: [] }
   const far: THREE.Matrix4[] = []
@@ -368,10 +375,10 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
     const s = r(0.8, 1.25)
     const M = at(x, z, r(0, 6.28), s)
     if (z > -42 && Math.abs(x) < 34) {
-      if (near.Pine_A.length + near.Pine_B.length + near.Pine_C.length > 70) continue
+      if (near.Pine_A.length + near.Pine_B.length + near.Pine_C.length > (isMobile ? 40 : 70)) continue
       near[kinds[Math.floor(rand() * 3)]].push(M)
     } else {
-      if (far.length > 240) continue
+      if (far.length > (isMobile ? 130 : 240)) continue
       far.push(M)
     }
   }
