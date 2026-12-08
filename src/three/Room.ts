@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { buildNight, intro, isMobile } from './outdoors'
 import { buildInterior } from './interior'
+import { buildRain, rainU, stepWeather, weather } from './rain'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 export type CamMode = 'window' | 'orbit' | 'free'
@@ -79,6 +80,10 @@ export class RoomStage {
   private controls!: OrbitControls
   mode: CamMode = 'window'
   private lastCamZ = 3
+  private moonLight!: THREE.DirectionalLight
+  private wasRaining = false
+  private move = new THREE.Vector3()
+  private lastInteract = -99
   private keys = new Set<string>()
   private onKey = (e: KeyboardEvent) => {
     if (this.mode !== 'free') return
@@ -89,12 +94,19 @@ export class RoomStage {
     e.preventDefault()
   }
 
+  /** on-screen movement for free mode on touch screens */
+  setMove(x: number, y: number, z: number) {
+    this.move.set(x, y, z)
+  }
+
   /** window: the scripted view from the room. orbit: circle her, see her back. free: go anywhere. */
   setMode(m: CamMode) {
     this.mode = m
     const c = this.controls
     c.enabled = m !== 'window'
     this.keys.clear()
+    c.autoRotate = m === 'orbit'
+    c.autoRotateSpeed = -1.1
     if (m === 'orbit') {
       c.target.set(0, 1.12, 0)
       c.enablePan = false
@@ -183,6 +195,8 @@ export class RoomStage {
     if (new URLSearchParams(location.search).has('noshadow')) this.renderer.shadowMap.enabled = false
     this.buildRoom()
     buildInterior(this.scene)
+    buildRain(this.scene, this.time, isMobile)
+    if (new URLSearchParams(location.search).has('rain')) { weather.target = 1; weather.rain = 1; weather.next = 1e9 }
     this.buildLights()
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.enabled = false
@@ -190,6 +204,9 @@ export class RoomStage {
     this.controls.dampingFactor = 0.08
     window.addEventListener('keydown', this.onKey)
     window.addEventListener('keyup', this.onKey)
+    // stop the turntable while you drag, start it again a few seconds after you let go
+    this.controls.addEventListener('start', () => { this.controls.autoRotate = false; this.lastInteract = this.time.value })
+    this.controls.addEventListener('end', () => { this.lastInteract = this.time.value })
     const q = new URLSearchParams(location.search)
     this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { samples: q.has('nomsaa') || isMobile ? 0 : 4, type: THREE.HalfFloatType }))
     this.composer.addPass(new RenderPass(this.scene, this.camera))
@@ -373,6 +390,20 @@ export class RoomStage {
   private buildLights() {
     this.scene.add(new THREE.HemisphereLight('#7f8699', '#16171a', 0.28))
     // moonlight from behind-right: cool rim on her hair and shoulders, long shadows outside
+    // the nearest street lamp, behind and to her left: a warm key that throws her shadow
+    // forward over the sill and into the room
+    const key = new THREE.SpotLight('#ffcf9a', 26, 9, 0.42, 0.7, 1.3)
+    key.position.set(-1.3, 3.5, -2.7)
+    key.target.position.set(0, 1.0, 0.35)
+    key.castShadow = true
+    key.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048)
+    key.shadow.camera.near = 1.5
+    key.shadow.camera.far = 8
+    key.shadow.bias = -0.0004
+    key.shadow.normalBias = 0.012
+    key.shadow.radius = 3
+    this.scene.add(key, key.target)
+    this.moonLight = undefined as unknown as THREE.DirectionalLight
     const moon = new THREE.DirectionalLight('#9fb4e0', 1.15)
     moon.position.set(14, 20, -40)
     moon.target.position.set(0, 0, -12)
@@ -383,8 +414,9 @@ export class RoomStage {
     moon.shadow.bias = -0.0003
     moon.shadow.normalBias = 0.03
     this.scene.add(moon, moon.target)
+    this.moonLight = moon
     // warm light from the room falling through the window onto her face
-    const room = new THREE.DirectionalLight('#fff0e2', 1.7)
+    const room = new THREE.DirectionalLight('#fff0e2', 0.72)
     room.position.set(-2.0, 2.5, 2.2)
     room.target.position.set(0, 1.2, 0)
     this.scene.add(room, room.target)
@@ -426,13 +458,13 @@ export class RoomStage {
           src.dispose()
           if (name === 'Body') mat.color.setRGB(0.98, 0.93, 0.93)
           // the face keeps clean anime shading; everything else takes the night's shadows
-          m.receiveShadow = name !== 'Face'
+          m.receiveShadow = true
           if (mat.map) {
             mat.map.anisotropy = 8
             mat.emissiveMap = mat.map
             mat.emissive = new THREE.Color(1, 1, 1)
             // less self-light than before, so the room, the moon and the lamps can actually be seen on her
-            mat.emissiveIntensity = name === 'Face' ? 0.26 : name === 'Body' ? 0.18 : name === '黑衣袖' ? 0.05 : name === 'Skirt' ? 0.08 : 0.08
+            mat.emissiveIntensity = name === 'Face' ? 0.14 : name === 'Body' ? 0.09 : name === '黑衣袖' ? 0.02 : name === 'Skirt' ? 0.03 : 0.035
           } else {
             mat.emissive = mat.color.clone()
             mat.emissiveIntensity = name === 'Shirt' ? 0.35 : 0.04
@@ -503,6 +535,7 @@ export class RoomStage {
     uLampV: { value: new THREE.Vector3() },
     uRoomV: { value: new THREE.Vector3() },
     uLampI: { value: 1 },
+    uWet: rainU,
   }
   private litChar(mat: THREE.Material, name: string) {
     const prev = mat.onBeforeCompile.bind(mat)
@@ -512,7 +545,7 @@ export class RoomStage {
       prev(sh, r)
       Object.assign(sh.uniforms, this.rimU)
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uMoonV; uniform vec3 uLampV; uniform vec3 uRoomV; uniform float uLampI;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 uMoonV; uniform vec3 uLampV; uniform vec3 uRoomV; uniform float uLampI; uniform float uWet;')
         .replace(
           '#include <opaque_fragment>',
           /* glsl */ `{
@@ -538,6 +571,18 @@ export class RoomStage {
             ${kind === 3 ? 'lit = mix(1.0, lit, 0.35);' : ''}
             vec3 shade = mix(vec3(${kind === 1 || kind === 3 ? '0.95, 0.76, 0.74' : kind === 2 ? '0.72, 0.74, 0.88' : '0.64, 0.66, 0.82'}), vec3(1.03, 1.0, 0.97), lit);
             outgoingLight *= shade;
+            // rain: cloth and hair darken a little and turn glossy; lamp and moon catch in sharp glints
+            {
+              vec3 Hl = normalize(uLampV + V);
+              vec3 Hm = normalize(uMoonV + V);
+              float gl = pow(clamp(dot(N, Hl), 0.0, 1.0), ${kind === 2 ? '70.0' : '45.0'});
+              float gm = pow(clamp(dot(N, Hm), 0.0, 1.0), 90.0);
+              outgoingLight *= 1.0 - uWet * ${kind === 1 || kind === 3 ? '0.03' : '0.12'};
+              outgoingLight += uWet * (vec3(1.0, 0.8, 0.55) * gl * ${kind === 2 ? '0.75' : '0.45'} + vec3(0.7, 0.8, 1.0) * gm * 0.5);
+              outgoingLight += uWet * fres * vec3(0.5, 0.6, 0.8) * 0.18;
+            }
+            // she stands outside at night: keep her below the brightness of the lit room
+            outgoingLight *= ${kind === 3 ? '0.9' : kind === 1 ? '0.86' : '0.78'};
             // she never blooms: bloom is for lamps and windows only
             outgoingLight = min(outgoingLight, vec3(0.97));
           }
@@ -748,7 +793,8 @@ export class RoomStage {
     // weight shift: lean, sway, twist and a small drop of the hips
     if (t > s.nextShift) {
       s.swayT = rnd(-1, 1) * 0.055
-      s.leanT = rnd(0.07, 0.16)
+      // now and then she leans in toward you on her elbows
+      s.leanT = Math.random() < 0.22 ? rnd(0.22, 0.28) : rnd(0.07, 0.16)
       s.twistT = rnd(-1, 1) * 0.07
       s.tiltT = rnd(-1, 1) * 0.08 - s.swayT * 0.6
       s.nextShift = t + rnd(4, 8)
@@ -764,7 +810,20 @@ export class RoomStage {
       // people blink when their eyes travel
       if (s.blink < 0 && Math.random() < 0.7) s.nextBlink = t + 0.05
     }
-    if (t > s.glanceEnd && s.glanceEnd > 0) { s.headYT = rnd(-0.05, 0.05); s.headXT = rnd(-0.02, 0.03); s.glanceEnd = 0 }
+    if (t > s.glanceEnd && s.glanceEnd > 0) { s.glanceEnd = 0 }
+    if (s.glanceEnd === 0) {
+      // between glances she keeps her eyes on you, wherever the camera goes, until you are behind her
+      const head = this.bones.head
+      if (head) {
+        const hp = head.getWorldPosition(new THREE.Vector3())
+        const d = this.camera.position.clone().sub(hp)
+        const yaw = Math.atan2(d.x, d.z)
+        const pitch = Math.atan2(d.y, Math.hypot(d.x, d.z))
+        const behind = Math.abs(yaw) > 1.75
+        s.headYT = behind ? 0 : THREE.MathUtils.clamp(yaw * 0.75, -0.6, 0.6)
+        s.headXT = behind ? 0 : THREE.MathUtils.clamp(-pitch * 0.55, -0.3, 0.25)
+      }
+    }
     // a sigh now and then: one deep breath, shoulders up, head drops and comes back
     if (t > s.nextSigh) { s.sighT0 = t; s.nextSigh = t + rnd(14, 26) }
 
@@ -852,9 +911,9 @@ export class RoomStage {
     this.headLag.y = damp(this.headLag.y, twist, 3, dt)
     this.turn(get('neck'), X, -lean * 0.55 + sp.headX.x * 0.4 + sighK * 0.08)
     this.turn(get('neck'), Y, sp.headY.x * 0.45 - this.headLag.y * 0.5)
-    this.turn(get('head'), Y, sp.headY.x * 0.55 + n(0.37, 0.61, 1.13, 11) * 0.025)
+    this.turn(get('head'), Y, sp.headY.x * 0.55 + n(0.37, 0.61, 1.13, 11) * 0.035)
     this.turn(get('head'), X, sp.headX.x * 0.6 + n(0.29, 0.67, 1.31, 13) * 0.02 - breath * 0.008)
-    this.turn(get('head'), Z, sp.tilt.x - this.headLag.x * 0.5 + n(0.19, 0.43, 0.77, 17) * 0.02)
+    this.turn(get('head'), Z, sp.tilt.x - this.headLag.x * 0.5 + n(0.19, 0.43, 0.77, 17) * 0.03)
     for (const sd of ['L', 'R']) this.turn(get(`shoulder.${sd}`), Z, (sd === 'L' ? 1 : -1) * (breath * 0.012 + sighK * 0.03))
 
     // arms: wrists on the sill, carried by springs so every move has follow-through
@@ -966,6 +1025,22 @@ export class RoomStage {
     if (new URLSearchParams(location.search).has('noadapt')) this.perf.level = 9
     this.time.value = t
 
+    stepWeather(t, dt)
+    rainU.value = weather.rain
+    {
+      const r = weather.rain
+      const fog = this.scene.fog as THREE.FogExp2
+      fog.density = 0.03 + 0.03 * r
+      fog.color.setRGB(0.043 + 0.02 * r, 0.067 + 0.02 * r, 0.098 + 0.02 * r)
+      if (this.moonLight) this.moonLight.intensity = 1.15 * (1 - 0.6 * r)
+      if (!this.wasRaining && weather.target > 0.5 && r > 0.15) {
+        // the first drops: she looks up at the sky for a moment
+        this.wasRaining = true
+        this.st.headXT = -0.32; this.st.headYT = 0.12; this.st.glanceEnd = t + 2.6; this.st.nextGlance = t + 7
+        this.st.nextBlink = t + 0.4
+      }
+      if (weather.target < 0.5 && r < 0.1) this.wasRaining = false
+    }
     if (this.bones.hips) {
       this.behave(t, dt)
       this.pose(t, dt)
@@ -994,7 +1069,8 @@ export class RoomStage {
       this.camera.position.set(this.pointerS.x * 0.14, 1.34 + this.pointerS.y * 0.05 + (1 - glide) * 0.22, dist)
       this.camera.lookAt(this.pointerS.x * 0.04, portrait ? 1.13 : 1.17, 0)
     } else {
-      if (this.mode === 'free' && this.keys.size) {
+      if (this.mode === 'orbit' && !this.controls.autoRotate && this.time.value - this.lastInteract > 4) this.controls.autoRotate = true
+      if (this.mode === 'free' && (this.keys.size || this.move.lengthSq() > 0)) {
         // WASD / arrows fly the camera and its target together; Q/E go down/up
         const fwd = new THREE.Vector3()
         this.camera.getWorldDirection(fwd)
@@ -1007,7 +1083,10 @@ export class RoomStage {
         if (k.has('a') || k.has('arrowleft')) mv.sub(right)
         if (k.has('e')) mv.y += 1
         if (k.has('q')) mv.y -= 1
-        mv.multiplyScalar(dt * 2.2)
+        // on-screen pad: x = right, y = up, z = forward
+        mv.addScaledVector(fwd, this.move.z).addScaledVector(right, this.move.x)
+        mv.y += this.move.y
+        mv.multiplyScalar(dt * 2.4)
         this.camera.position.add(mv)
         this.controls.target.add(mv)
       }
@@ -1015,7 +1094,7 @@ export class RoomStage {
       // don't let the camera sit inside the window wall: pass only through the opening
       const cp = this.camera.position
       const z0 = WALL_Z - 0.06, z1 = WALL_Z + WALL_D + 0.06
-      if (cp.z > z0 && cp.z < z1) {
+      if (this.mode === 'orbit' && cp.z > z0 && cp.z < z1) {
         const inOpening = Math.abs(cp.x) < WIN_W - 0.05 && cp.y > SILL_Y + 0.05 && cp.y < WIN_TOP - 0.05
         if (!inOpening && Math.abs(cp.x) < 3.5) {
           const toRoom = this.lastCamZ > (z0 + z1) / 2

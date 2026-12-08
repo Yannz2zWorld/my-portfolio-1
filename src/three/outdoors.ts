@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+import { rainU, rippleGround } from './rain'
 
 /*
   Night outside the window: a quiet housing street at the edge of a pine forest.
@@ -233,6 +234,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
       envMapIntensity: 1.4,
     }),
   )
+  rippleGround(road.material as THREE.MeshStandardMaterial, time, rainU)
   road.rotation.x = -Math.PI / 2
   road.rotation.z = 0.1
   road.position.set(-1.6, 0.005, -36)
@@ -250,6 +252,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
   // grass is damp too
   gm.roughness = 0.75
   gm.envMapIntensity = 0.5
+  rippleGround(gm, time, rainU)
 
   // houses along the street, fronts turned toward the window
   put('House_A', [at(-9, -15, 0.32), at(-5, -36, 0.12)])

@@ -136,10 +136,34 @@ export function Hero() {
           {mode !== 'window' && (
             <p className="max-w-[260px] rounded-lg bg-black/55 px-3 py-2 text-right text-[12px] leading-snug text-paper/85 backdrop-blur-md">
               {mode === 'orbit'
-                ? 'Geser untuk mengitari dia, cubit atau scroll untuk mendekat.'
-                : 'Geser untuk melihat sekeliling, dua jari untuk menggeser dan zoom. Di laptop: W A S D, Q dan E untuk turun dan naik.'}
+                ? 'Kamera berputar sendiri. Geser untuk mengitari dia, cubit atau scroll untuk mendekat.'
+                : 'Bebas ke mana saja, juga keluar rumah. Geser untuk melihat, tombol di kiri bawah untuk bergerak. Di laptop: W A S D, Q dan E.'}
             </p>
           )}
+        </div>
+      )}
+
+      {mode === 'free' && (
+        <div className="absolute bottom-[max(20px,env(safe-area-inset-bottom))] left-[max(16px,4vw)] z-20 grid select-none grid-cols-3 gap-1.5 text-[12px] font-medium text-paper">
+          {([
+            ['Naik', 0, 1, 0, 'col-start-1'],
+            ['Maju', 0, 0, 1, 'col-start-2'],
+            ['Turun', 0, -1, 0, 'col-start-3'],
+            ['Kiri', -1, 0, 0, 'col-start-1'],
+            ['Mundur', 0, 0, -1, 'col-start-2'],
+            ['Kanan', 1, 0, 0, 'col-start-3'],
+          ] as [string, number, number, number, string][]).map(([label, x, y, z, col]) => (
+            <button
+              key={label}
+              className={`${col} h-12 w-16 touch-none rounded-xl bg-black/55 backdrop-blur-md active:bg-paper active:text-ink-950`}
+              onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture(e.pointerId); stageRef.current?.setMove(x, y, z) }}
+              onPointerUp={() => stageRef.current?.setMove(0, 0, 0)}
+              onPointerCancel={() => stageRef.current?.setMove(0, 0, 0)}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       )}
 
