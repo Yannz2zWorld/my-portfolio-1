@@ -2,6 +2,10 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { buildNight, intro, isMobile } from './outdoors'
+import { buildInterior } from './interior'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+
+export type CamMode = 'window' | 'orbit' | 'free'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -72,6 +76,46 @@ export class RoomStage {
   private composer!: EffectComposer
   private bloom!: UnrealBloomPass
   private grade!: ShaderPass
+  private controls!: OrbitControls
+  mode: CamMode = 'window'
+  private lastCamZ = 3
+  private keys = new Set<string>()
+  private onKey = (e: KeyboardEvent) => {
+    if (this.mode !== 'free') return
+    const k = e.key.toLowerCase()
+    if (!['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) return
+    if (e.type === 'keydown') this.keys.add(k)
+    else this.keys.delete(k)
+    e.preventDefault()
+  }
+
+  /** window: the scripted view from the room. orbit: circle her, see her back. free: go anywhere. */
+  setMode(m: CamMode) {
+    this.mode = m
+    const c = this.controls
+    c.enabled = m !== 'window'
+    this.keys.clear()
+    if (m === 'orbit') {
+      c.target.set(0, 1.12, 0)
+      c.enablePan = false
+      c.minDistance = 0.45
+      c.maxDistance = 6
+      c.minPolarAngle = 0.15
+      c.maxPolarAngle = 1.75
+      c.rotateSpeed = 0.7
+    } else if (m === 'free') {
+      c.target.set(0, 1.12, 0)
+      c.enablePan = true
+      c.screenSpacePanning = true
+      c.minDistance = 0.2
+      c.maxDistance = 60
+      c.minPolarAngle = 0.02
+      c.maxPolarAngle = Math.PI - 0.02
+      c.rotateSpeed = 0.7
+      c.panSpeed = 1
+    }
+    c.update()
+  }
   private raf = 0
   private running = false
   private disposed = false
@@ -93,7 +137,7 @@ export class RoomStage {
     headY: 0, headYT: 0, headX: 0, headXT: 0, tilt: 0, tiltT: 0,
     nextShift: 2, nextGlance: 4, glanceEnd: 0,
     nextBlink: 1.5, blink: -1, doubleBlink: false,
-    gesture: null as null | { kind: 'tap' | 'slide' | 'lift'; arm: number; t: number; dur: number },
+    gesture: null as null | { kind: 'tap' | 'slide' | 'lift' | 'cheek'; arm: number; t: number; dur: number },
     nextGesture: 3.5,
     nextSigh: 9, sighT0: -1,
   }
@@ -107,7 +151,7 @@ export class RoomStage {
   constructor(private canvas: HTMLCanvasElement, private opts: RoomOptions = {}) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
     const coarse = window.matchMedia('(pointer: coarse)').matches
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2))
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 2 : 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault()
@@ -138,7 +182,14 @@ export class RoomStage {
     }
     if (new URLSearchParams(location.search).has('noshadow')) this.renderer.shadowMap.enabled = false
     this.buildRoom()
+    buildInterior(this.scene)
     this.buildLights()
+    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls.enabled = false
+    this.controls.enableDamping = true
+    this.controls.dampingFactor = 0.08
+    window.addEventListener('keydown', this.onKey)
+    window.addEventListener('keyup', this.onKey)
     const q = new URLSearchParams(location.search)
     this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { samples: q.has('nomsaa') || isMobile ? 0 : 4, type: THREE.HalfFloatType }))
     this.composer.addPass(new RenderPass(this.scene, this.camera))
@@ -202,6 +253,7 @@ export class RoomStage {
     const wall = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: WALL_D, bevelEnabled: false }), plaster)
     wall.position.z = WALL_Z
     wall.receiveShadow = true
+    wall.castShadow = true
     this.scene.add(wall)
 
     // side walls, floor and ceiling of the room (only their near edges ever show)
@@ -319,7 +371,7 @@ export class RoomStage {
   }
 
   private buildLights() {
-    this.scene.add(new THREE.HemisphereLight('#7686a8', '#121418', 0.28))
+    this.scene.add(new THREE.HemisphereLight('#7f8699', '#16171a', 0.28))
     // moonlight from behind-right: cool rim on her hair and shoulders, long shadows outside
     const moon = new THREE.DirectionalLight('#9fb4e0', 1.15)
     moon.position.set(14, 20, -40)
@@ -337,11 +389,11 @@ export class RoomStage {
     room.target.position.set(0, 1.2, 0)
     this.scene.add(room, room.target)
     // the lamp inside, lighting the white walls
-    const lamp = new THREE.PointLight('#fff1e0', 3.2, 5.2, 1.6)
-    lamp.position.set(-1.7, 2.5, 2.4)
+    const lamp = new THREE.PointLight('#ffeedd', 7, 9, 1.4)
+    lamp.position.set(-1.7, 2.45, 2.4)
     this.scene.add(lamp)
-    const fill = new THREE.PointLight('#f3f1ee', 0.35, 5, 1.5)
-    fill.position.set(1.4, 1.4, 2.8)
+    const fill = new THREE.PointLight('#ffc98a', 2.2, 3.5, 1.6)
+    fill.position.set(-2.95, 1.12, 1.8)
     this.scene.add(fill)
   }
 
@@ -403,6 +455,7 @@ export class RoomStage {
           this.litChar(mat, name)
           mat.needsUpdate = true
         })
+        this.addOutlines(root)
         for (const b of Object.values(this.bones)) this.rest.set(b, b.quaternion.clone())
 
         // wind direction in the model's own (bind) space
@@ -415,6 +468,7 @@ export class RoomStage {
         this.opts.onReady?.()
         // the opening: start from the dark at the back of the room
         intro.start = this.time.value
+        if (new URLSearchParams(location.search).has('skipintro')) { this.time.value += 20; intro.start = 0.001; this.greeted = true }
         this.st.nextGesture = 1e9
         this.st.nextGlance = this.time.value + 2.2
     }
@@ -453,7 +507,7 @@ export class RoomStage {
   private litChar(mat: THREE.Material, name: string) {
     const prev = mat.onBeforeCompile.bind(mat)
     const prevKey = mat.customProgramCacheKey.bind(mat)
-    const kind = name === 'Hair' || name === '头发' ? 2 : name === 'Face' || name === 'Body' ? 1 : 0
+    const kind = name === 'Hair' || name === '头发' ? 2 : name === 'Face' ? 3 : name === 'Body' ? 1 : 0
     mat.onBeforeCompile = (sh, r) => {
       prev(sh, r)
       Object.assign(sh.uniforms, this.rimU)
@@ -469,23 +523,69 @@ export class RoomStage {
             // backlight rims: only where the surface turns toward the light behind her
             float moonRim = fres * smoothstep(-0.25, 0.6, dot(N, uMoonV));
             float lampRim = fres * smoothstep(-0.2, 0.7, dot(N, uLampV));
-            vec3 rim = vec3(0.55, 0.68, 0.95) * moonRim * 1.6 + vec3(1.0, 0.66, 0.36) * lampRim * 1.0 * uLampI;
+            vec3 rim = vec3(0.55, 0.68, 0.95) * moonRim * 0.9 + vec3(1.0, 0.66, 0.36) * lampRim * 0.7 * uLampI;
             outgoingLight += rim * (0.35 + 0.65 * diffuseColor.rgb);
             // room light: sheen band on hair, soft highlight on skin
             vec3 H = normalize(uRoomV + V);
             float nh = clamp(dot(N, H), 0.0, 1.0);
-            ${kind === 2 ? 'outgoingLight += vec3(1.0, 0.95, 0.9) * smoothstep(0.86, 0.95, nh) * 0.22;' : ''}
+            ${kind === 2 ? 'outgoingLight += vec3(1.0, 0.97, 0.94) * smoothstep(0.88, 0.93, nh) * 0.34;' : ''}
             ${kind === 1 ? 'outgoingLight += vec3(1.0, 0.9, 0.85) * pow(nh, 28.0) * 0.12;' : ''}
             // form shading toward the room light: a soft anime terminator, cool blue night on the far side
+            // anime cel: a crisp terminator with a narrow soft edge.
+            // skin falls into warm peach, cloth and hair into cool lilac; the face is kept almost flat
             float ndl = dot(N, uRoomV);
-            float lit = smoothstep(-0.05, 0.35, ndl);
-            vec3 shade = mix(vec3(${kind === 1 ? '0.74, 0.70, 0.86' : '0.56, 0.6, 0.78'}), vec3(1.04, 1.0, 0.96), lit);
+            float lit = smoothstep(0.02, 0.12, ndl);
+            ${kind === 3 ? 'lit = mix(1.0, lit, 0.35);' : ''}
+            vec3 shade = mix(vec3(${kind === 1 || kind === 3 ? '0.95, 0.76, 0.74' : kind === 2 ? '0.72, 0.74, 0.88' : '0.64, 0.66, 0.82'}), vec3(1.03, 1.0, 0.97), lit);
             outgoingLight *= shade;
+            // she never blooms: bloom is for lamps and windows only
+            outgoingLight = min(outgoingLight, vec3(0.97));
           }
           #include <opaque_fragment>`,
         )
     }
     mat.customProgramCacheKey = () => prevKey() + '|lit' + kind
+  }
+
+  /** Anime outline: a second, slightly fattened copy of each skinned mesh drawn back-faced in a dark
+      tint of its own texture. Thickness grows a little with distance so it reads the same on screen. */
+  private outlineU = { uW: { value: 0.002 } }
+  private addOutlines(root: THREE.Object3D) {
+    const list: THREE.SkinnedMesh[] = []
+    root.traverse((o) => {
+      const m = o as THREE.SkinnedMesh
+      if (m.isSkinnedMesh && m.visible && (m.material as THREE.Material).name !== 'Face') list.push(m)
+    })
+    for (const m of list) {
+      const src = m.material as THREE.MeshToonMaterial
+      const name = src.name
+      const mat = new THREE.MeshBasicMaterial({ map: src.map, side: THREE.BackSide, alphaTest: 0.5 })
+      mat.name = name + '_outline'
+      if (name === 'Hair' || name === '头发') this.windHair(mat)
+      const prev = mat.onBeforeCompile.bind(mat)
+      const tint = name === 'Body' ? 'vec3(0.42, 0.24, 0.24)' : name === 'Hair' || name === '头发' ? 'vec3(0.38, 0.40, 0.52)' : 'vec3(0.30, 0.30, 0.38)'
+      mat.onBeforeCompile = (sh, r) => {
+        prev(sh, r)
+        sh.uniforms.uW = this.outlineU.uW
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform float uW;')
+          .replace('#include <project_vertex>', 'transformed += normalize(objectNormal) * uW;\n#include <project_vertex>')
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `outgoingLight = diffuseColor.rgb * ${tint};\n#include <opaque_fragment>`,
+        )
+      }
+      mat.customProgramCacheKey = () => 'outline-' + name
+      const o = new THREE.SkinnedMesh(m.geometry, mat)
+      o.bind(m.skeleton, m.bindMatrix)
+      o.bindMode = m.bindMode
+      if (m.morphTargetInfluences) o.morphTargetInfluences = m.morphTargetInfluences
+      o.frustumCulled = false
+      o.castShadow = false
+      o.receiveShadow = false
+      m.parent!.add(o)
+      o.position.copy(m.position); o.quaternion.copy(m.quaternion); o.scale.copy(m.scale)
+    }
   }
 
   /** Hair: bend the strands away from the wind, more toward the tips. Done before skinning. */
@@ -695,9 +795,18 @@ export class RoomStage {
     // hand gestures
     if (!s.gesture && t > s.nextGesture) {
       const r = Math.random()
-      const kind = r < 0.38 ? 'tap' : r < 0.72 ? 'slide' : 'lift'
-      s.gesture = { kind, arm: Math.random() < 0.5 ? 0 : 1, t: 0, dur: kind === 'tap' ? 1.5 : kind === 'slide' ? 3.0 : 3.6 }
+      const kind = (r < 0.4 ? 'tap' : r < 0.75 ? 'slide' : 'lift') as 'tap' | 'slide' | 'lift' | 'cheek'
+      const arm = Math.random() < 0.5 ? 0 : 1
+      s.gesture = { kind, arm, t: 0, dur: kind === 'tap' ? 1.5 : kind === 'slide' ? 3.0 : kind === 'lift' ? 3.6 : rnd(5, 7.5) }
       s.nextGesture = t + s.gesture.dur + rnd(3, 7)
+      if (kind === 'cheek') {
+        // lean the head into the hand, eyes soft toward us
+        const sx = Math.sign(this.arms[arm]?.rest.x || 1)
+        s.tiltT = -sx * 0.13
+        s.headYT = sx * 0.05
+        s.headXT = 0.04
+        s.glanceEnd = t + s.gesture.dur - 0.6
+      }
     }
   }
 
@@ -759,6 +868,7 @@ export class RoomStage {
       w.z += n(0.17, 0.33, 0.51, 30 + i * 5) * 0.015
       let tipLift = 0
       let waving = 0
+      let cheek = 0
       if (g && g.arm === i) {
         const k = g.t / g.dur
         if (g.kind === 'tap') {
@@ -768,7 +878,14 @@ export class RoomStage {
           const env = smooth(Math.min(1, k / 0.35)) * smooth(Math.min(1, (1 - k) / 0.35))
           w.x += -sx * 0.08 * env
           w.z += 0.035 * env
+        } else if (g.kind === 'cheek') {
+          // chin in the hand: the wrist rises under the jaw, the elbow stays down toward the sill
+          const env = smooth(Math.min(1, k / 0.18)) * smooth(Math.min(1, (1 - k) / 0.18))
+          const head = get('head')!.getWorldPosition(new THREE.Vector3())
+          w.lerp(head.add(new THREE.Vector3(sx * 0.03, -0.035, 0.095)), env)
+          cheek = env
         } else {
+          // a small wave: lift off the sill, wave a few times, settle back
           const env = smooth(Math.min(1, k / 0.25)) * smooth(Math.min(1, (1 - k) / 0.25))
           w.lerp(new THREE.Vector3(sx * 0.2, 1.1, 0.24), env)
           waving = env
@@ -782,10 +899,11 @@ export class RoomStage {
       const tip = arm.cur.clone().add(new THREE.Vector3(-sx * 0.1, -0.012 + tipLift, 0.11))
       if (lifted > 0.05) {
         const wv = waving * Math.sin(t * 8.5) * 0.06
-        tip.copy(arm.cur).add(new THREE.Vector3(-sx * 0.02 + wv, 0.15, 0.03))
+        tip.copy(arm.cur).add(new THREE.Vector3(-sx * (0.02 + cheek * 0.03) + wv, 0.15, 0.03 - cheek * 0.09))
       }
       // elbows drift out and back with the sway, so the arms never lock
-      const pole = new THREE.Vector3(sx * (1 + sway * 4 * sx), -0.6, -0.8 + n(0.25, 0.45, 0.7, 40 + i) * 0.15)
+      // elbows drift out and back with the sway; when the chin rests on the hand the elbow points down to the sill
+      const pole = new THREE.Vector3(sx * (1 + sway * 4 * sx) * (1 - cheek * 0.6), -0.6 - cheek * 0.8, -0.8 + n(0.25, 0.45, 0.7, 40 + i) * 0.15 + cheek * 0.5)
       this.solveArm(arm, arm.cur, tip, pole)
     })
   }
@@ -804,7 +922,7 @@ export class RoomStage {
     if (avg > 1 / 32) {
       p.level++
       if (p.level === 1) {
-        this.renderer.setPixelRatio(1)
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
         this.bloom.enabled = false
       } else {
         this.renderer.shadowMap.enabled = false
@@ -871,10 +989,45 @@ export class RoomStage {
       this.st.nextGesture = t + 9
       this.st.nextBlink = t + 0.2
     }
-    const dist = (portrait ? 2.15 : 2.7) - this.dolly * (portrait ? 0.5 : 0.8) + (1 - glide) * (portrait ? 1.8 : 2.2)
-    this.camera.position.set(this.pointerS.x * 0.14, 1.34 + this.pointerS.y * 0.05 + (1 - glide) * 0.22, dist)
-    this.camera.lookAt(this.pointerS.x * 0.04, portrait ? 1.13 : 1.17, 0)
+    if (this.mode === 'window') {
+      const dist = (portrait ? 2.15 : 2.7) - this.dolly * (portrait ? 0.5 : 0.8) + (1 - glide) * (portrait ? 1.8 : 2.2)
+      this.camera.position.set(this.pointerS.x * 0.14, 1.34 + this.pointerS.y * 0.05 + (1 - glide) * 0.22, dist)
+      this.camera.lookAt(this.pointerS.x * 0.04, portrait ? 1.13 : 1.17, 0)
+    } else {
+      if (this.mode === 'free' && this.keys.size) {
+        // WASD / arrows fly the camera and its target together; Q/E go down/up
+        const fwd = new THREE.Vector3()
+        this.camera.getWorldDirection(fwd)
+        const right = new THREE.Vector3().crossVectors(fwd, this.camera.up).normalize()
+        const mv = new THREE.Vector3()
+        const k = this.keys
+        if (k.has('w') || k.has('arrowup')) mv.add(fwd)
+        if (k.has('s') || k.has('arrowdown')) mv.sub(fwd)
+        if (k.has('d') || k.has('arrowright')) mv.add(right)
+        if (k.has('a') || k.has('arrowleft')) mv.sub(right)
+        if (k.has('e')) mv.y += 1
+        if (k.has('q')) mv.y -= 1
+        mv.multiplyScalar(dt * 2.2)
+        this.camera.position.add(mv)
+        this.controls.target.add(mv)
+      }
+      this.controls.update()
+      // don't let the camera sit inside the window wall: pass only through the opening
+      const cp = this.camera.position
+      const z0 = WALL_Z - 0.06, z1 = WALL_Z + WALL_D + 0.06
+      if (cp.z > z0 && cp.z < z1) {
+        const inOpening = Math.abs(cp.x) < WIN_W - 0.05 && cp.y > SILL_Y + 0.05 && cp.y < WIN_TOP - 0.05
+        if (!inOpening && Math.abs(cp.x) < 3.5) {
+          const toRoom = this.lastCamZ > (z0 + z1) / 2
+          const nz = toRoom ? z1 : z0
+          this.controls.target.z += nz - cp.z
+          cp.z = nz
+        }
+      }
+      this.lastCamZ = cp.z
+    }
     this.camera.updateMatrixWorld()
+    this.outlineU.uW.value = 0.0011 + 0.00045 * this.camera.position.distanceTo(this.character.position.clone().setY(1.2))
     {
       const vm = this.camera.matrixWorldInverse
       const toV = (v: THREE.Vector3, out: THREE.Vector3) => out.copy(v).transformDirection(vm)
@@ -897,6 +1050,9 @@ export class RoomStage {
   }
   dispose() {
     this.stop()
+    this.controls.dispose()
+    window.removeEventListener('keydown', this.onKey)
+    window.removeEventListener('keyup', this.onKey)
     this.disposed = true
     this.renderer.dispose()
   }

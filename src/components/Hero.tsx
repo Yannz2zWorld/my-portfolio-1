@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { RoomStage } from '../three/Room'
+import { RoomStage, type CamMode } from '../three/Room'
 import { site, sections } from '../site'
 import { go, gsap, ScrollTrigger, reduced } from '../ui'
 
@@ -9,6 +9,12 @@ export function Hero() {
   const [progress, setProgress] = useState(0)
   const [ready, setReady] = useState(false)
   const [lost, setLost] = useState(false)
+  const [mode, setModeState] = useState<CamMode>('window')
+  const stageRef = useRef<RoomStage | null>(null)
+  const setMode = (m: CamMode) => {
+    setModeState(m)
+    stageRef.current?.setMode(m)
+  }
 
   useEffect(() => {
     const c = canvas.current
@@ -22,6 +28,7 @@ export function Hero() {
       return
     }
     ;(window as unknown as { __stage: RoomStage }).__stage = stage
+    stageRef.current = stage
     stage.start()
 
     const onResize = () => stage.resize()
@@ -72,7 +79,7 @@ export function Hero() {
     <section ref={wrap} id="awal" className="relative h-svh min-h-[560px] overflow-hidden bg-ink-950">
       {/* a still of the room: shown while loading, and kept if the GPU gives up */}
       <img src="./room-cover.jpg" alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover transition-opacity duration-1000" style={{ opacity: lost ? 1 : ready ? 0 : 0.35 }} />
-      <canvas ref={canvas} style={{ visibility: lost ? 'hidden' : 'visible' }} className="absolute inset-0 block h-full w-full" aria-label="Ruangan dengan jendela terbuka. Seorang gadis berambut perak menunggu di luar jendela, kedua tangannya bertumpu di ambang, rambutnya tertiup angin." role="img" />
+      <canvas ref={canvas} style={{ visibility: lost ? 'hidden' : 'visible', touchAction: mode === 'window' ? 'pan-y' : 'none', cursor: mode === 'window' ? 'default' : 'grab' }} className="absolute inset-0 block h-full w-full" aria-label="Ruangan dengan jendela terbuka. Seorang gadis berambut perak menunggu di luar jendela, kedua tangannya bertumpu di ambang, rambutnya tertiup angin." role="img" />
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_45%,transparent_60%,rgba(8,8,10,0.4)_100%)]" />
       <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/55 to-transparent" />
 
@@ -89,7 +96,10 @@ export function Hero() {
         </nav>
       </header>
 
-      <div className="gutter pointer-events-none absolute inset-x-0 bottom-0 z-10 pb-[max(22px,env(safe-area-inset-bottom))]">
+      <div
+        className="gutter pointer-events-none absolute inset-x-0 bottom-0 z-10 pb-[max(22px,env(safe-area-inset-bottom))] transition-opacity duration-500"
+        style={{ opacity: mode === 'window' ? 1 : 0 }}
+      >
         <div className="flex items-end justify-between gap-6">
           <div>
             <p data-in="role" className="invisible mb-2 text-[13px] font-medium text-ink-850/80">{site.role}</p>
@@ -104,6 +114,34 @@ export function Hero() {
           <p data-in="lead" className="invisible hidden max-w-[300px] pb-3 text-right text-[14px] font-medium leading-snug text-ink-850/80 md:block">{site.hero.lead}</p>
         </div>
       </div>
+
+      {ready && !lost && (
+        <div data-in="nav" className="invisible absolute right-[max(16px,4vw)] top-16 z-20 flex flex-col items-end gap-2 md:top-auto md:bottom-[max(140px,18vh)]">
+          <div role="group" aria-label="Mode kamera" className="flex rounded-full bg-black/55 p-1 text-[13px] backdrop-blur-md">
+            {([
+              ['window', 'Jendela'],
+              ['orbit', 'Putar'],
+              ['free', 'Bebas'],
+            ] as [CamMode, string][]).map(([m, label]) => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                aria-pressed={mode === m}
+                className={`min-h-[36px] rounded-full px-3.5 font-medium transition-colors ${mode === m ? 'bg-paper text-ink-950' : 'text-paper/80 hover:text-paper'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {mode !== 'window' && (
+            <p className="max-w-[260px] rounded-lg bg-black/55 px-3 py-2 text-right text-[12px] leading-snug text-paper/85 backdrop-blur-md">
+              {mode === 'orbit'
+                ? 'Geser untuk mengitari dia, cubit atau scroll untuk mendekat.'
+                : 'Geser untuk melihat sekeliling, dua jari untuk menggeser dan zoom. Di laptop: W A S D, Q dan E untuk turun dan naik.'}
+            </p>
+          )}
+        </div>
+      )}
 
       <div
         className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-ink-950 transition-opacity duration-1000"
