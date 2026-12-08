@@ -47,7 +47,7 @@ export function buildNight(scene: THREE.Scene, time: { value: number }) {
           vec3 id = floor(q);
           float st = h(id);
           float tw = 0.6 + 0.4 * sin(uTime * (1.5 + st * 3.) + st * 40.);
-          float star = step(0.9975, st) * smoothstep(0.5, 0.0, length(fract(q) - 0.5)) * tw;
+          float star = step(0.9975, st) * (1.0 - smoothstep(0.0, 0.5, length(fract(q) - 0.5))) * tw;
           c += vec3(0.85,0.9,1.) * star * smoothstep(0.03, 0.25, y);
           // moon
           float m = dot(vDir, uMoon);
@@ -106,7 +106,7 @@ export function buildNight(scene: THREE.Scene, time: { value: number }) {
         varying float vA;
         void main(){
           float d = length(gl_PointCoord - 0.5);
-          float a = smoothstep(0.5, 0.0, d);
+          float a = (1.0 - smoothstep(0.0, 0.5, d));
           gl_FragColor = vec4(vec3(0.95, 0.88, 0.55) * a * vA, a * vA);
         }`,
     }),
@@ -347,7 +347,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
       void main(){
         vec2 p = vW.xz * 0.12 + vec2(uTime * 0.035, uTime * 0.01);
         float m = smoothstep(0.42, 0.85, fbm(p) * 0.7 + fbm(p * 2.3 - uTime * 0.02) * 0.4);
-        float edge = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x) * smoothstep(0.0, 0.2, vUv.y) * smoothstep(1.0, 0.8, vUv.y);
+        float edge = smoothstep(0.0, 0.25, vUv.x) * (1.0 - smoothstep(0.75, 1.0, vUv.x)) * smoothstep(0.0, 0.2, vUv.y) * (1.0 - smoothstep(0.8, 1.0, vUv.y));
         float nearCam = smoothstep(3.0, 9.0, length(vW.xz - cameraPosition.xz));
         gl_FragColor = vec4(vec3(0.36, 0.41, 0.48), m * edge * nearCam * 0.16);
       }`,

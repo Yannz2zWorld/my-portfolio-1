@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { buildNight, intro, isMobile } from './outdoors'
 import { buildInterior } from './interior'
-import { buildRain, rainU, stepWeather, weather } from './rain'
+import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill } from './rain'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 export type CamMode = 'window' | 'orbit' | 'free'
@@ -152,10 +152,13 @@ export class RoomStage {
     gesture: null as null | { kind: 'tap' | 'slide' | 'lift' | 'cheek'; arm: number; t: number; dur: number },
     nextGesture: 3.5,
     nextSigh: 9, sighT0: -1,
+    cute: null as null | { kind: 'happy' | 'hum' | 'shy' | 'peek'; t: number; dur: number; side: number },
+    nextCute: 7,
   }
   private sp = { sway: new Spring(), lean: new Spring(0.12), twist: new Spring(), tilt: new Spring(), headY: new Spring(), headX: new Spring() }
   private armSp: { x: Spring; y: Spring; z: Spring }[] = []
   private headLag = new THREE.Vector2()
+  private cuteSp = { hipZ: new Spring(), hipY: new Spring(), lean: new Spring(), headZ: new Spring(), headY: new Spring(), headX: new Spring(), shoulder: new Spring() }
   private hipsRest?: THREE.Vector3
   private greeted = false
   private reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -294,7 +297,9 @@ export class RoomStage {
     box(cw, WIN_TOP - SILL_Y + cw, 0.03, paint, WIN_W + cw / 2, (SILL_Y + WIN_TOP + cw) / 2, zi + 0.015)
     box(2 * WIN_W + 2 * cw, cw, 0.03, paint, 0, WIN_TOP + cw / 2, zi + 0.015)
     // the sill she leans on: one board through the wall, lip outside and in
-    const sill = box(2 * WIN_W + 0.2, 0.045, WALL_D + 0.16, paint, 0, SILL_Y - 0.0225 + 0.006, WALL_Z + WALL_D / 2 + 0.02)
+    const sillMat = paint.clone()
+    wetSill(sillMat, this.time, WALL_Z)
+    const sill = box(2 * WIN_W + 0.2, 0.045, WALL_D + 0.16, sillMat, 0, SILL_Y - 0.0225 + 0.006, WALL_Z + WALL_D / 2 + 0.02)
     sill.castShadow = true
     box(2 * WIN_W + 0.1, 0.06, 0.02, paint, 0, SILL_Y - 0.075, zi + 0.09)
 
@@ -305,7 +310,7 @@ export class RoomStage {
 
     // two casements swung open outward
     const frameMat = paint
-    const glass = new THREE.MeshPhysicalMaterial({ color: '#cfe0ea', roughness: 0.05, transmission: 0, transparent: true, opacity: 0.18, metalness: 0.2 })
+    const glass = rainGlass(this.time)
     for (const s of [-1, 1]) {
       const hinge = new THREE.Group()
       hinge.position.set(s * WIN_W, SILL_Y, WALL_Z)
@@ -848,6 +853,24 @@ export class RoomStage {
         else { s.blink = -1; s.nextBlink = t + rnd(2.4, 5.8) }
       }
     }
+    // little anime moments, one at a time, never during a hand gesture
+    if (!s.cute && !s.gesture && t > s.nextCute && s.blink < 0) {
+      const r = Math.random()
+      const kind = r < 0.3 ? 'happy' : r < 0.55 ? 'hum' : r < 0.78 ? 'shy' : 'peek'
+      const dur = kind === 'happy' ? 2.6 : kind === 'hum' ? 5.5 : kind === 'shy' ? 3.6 : 3.4
+      s.cute = { kind, t: 0, dur, side: Math.random() < 0.5 ? -1 : 1 }
+      s.glanceEnd = t + dur
+      s.nextCute = t + dur + rnd(6, 12)
+      s.nextGesture = Math.max(s.nextGesture, t + dur + 1)
+    }
+    if (s.cute) {
+      s.cute.t += dt
+      const c = s.cute
+      const k = c.t / c.dur
+      if (c.kind === 'happy') lid = Math.max(lid, 0.82 * smooth(Math.min(1, k / 0.15)) * smooth(Math.min(1, (1 - k) / 0.2)))
+      if (c.kind === 'shy' && k > 0.62 && k < 0.7) lid = Math.max(lid, Math.sin(((k - 0.62) / 0.08) * Math.PI))
+      if (c.t > c.dur) s.cute = null
+    }
     this.blinkU.value = lid
     if (this.face && this.blinkIdx >= 0) this.face.morphTargetInfluences![this.blinkIdx] = lid
 
@@ -891,13 +914,52 @@ export class RoomStage {
     const sighK = s.sighT0 > 0 ? Math.max(0, 1 - Math.abs(t - s.sighT0 - 1.6) / 1.6) : 0
     breath = breath * (1 + sighK * 1.6)
 
-    const sway = sp.sway.x + n(0.31, 0.53, 0.97, 1) * 0.012
-    const lean = sp.lean.x + n(0.23, 0.41, 0.83, 4) * 0.012
+    // cute moments add on top of the idle, through their own springs so they ease in and out
+    const cu = { hipZ: 0, hipY: 0, lean: 0, headZ: 0, headY: 0, headX: 0, shoulder: 0 }
+    if (s.cute) {
+      const c = s.cute
+      const k = Math.min(1, c.t / c.dur)
+      const env = smooth(Math.min(1, k / 0.18)) * smooth(Math.min(1, (1 - k) / 0.22))
+      if (c.kind === 'happy') {
+        // eyes squeezed into a smile, head tipped, shoulders up, two little hops
+        cu.headZ = 0.2 * c.side * env
+        cu.shoulder = 0.06 * env
+        cu.hipY = Math.abs(Math.sin(k * Math.PI * 4)) * 0.016 * env * (k < 0.6 ? 1 : 0)
+        cu.headX = -0.06 * env
+      } else if (c.kind === 'hum') {
+        // swaying to a song only she hears
+        const beat = Math.sin(c.t * Math.PI * 1.5)
+        cu.hipZ = beat * 0.05 * env
+        cu.headZ = -beat * 0.14 * env
+        cu.headX = Math.abs(Math.sin(c.t * Math.PI * 1.5)) * 0.04 * env
+      } else if (c.kind === 'shy') {
+        // looks away and down, then peeks back with her head tilted
+        const away = k < 0.6 ? 1 : 0
+        cu.headY = (away ? -0.38 * c.side : 0.08 * c.side) * env
+        cu.headX = (away ? 0.2 : 0.02) * env
+        cu.headZ = (away ? 0.05 : 0.16) * c.side * env
+        cu.shoulder = 0.04 * env
+      } else {
+        // leans in to look closer, curious
+        cu.lean = 0.12 * env
+        cu.headZ = 0.17 * c.side * env
+        cu.headX = -0.08 * env
+      }
+    }
+    const cs = this.cuteSp
+    cs.hipZ.step(cu.hipZ, dt, 2.2, 0.55); cs.lean.step(cu.lean, dt, 1.6, 0.6)
+    cs.headZ.step(cu.headZ, dt, 2.4, 0.5); cs.headY.step(cu.headY, dt, 2.0, 0.6); cs.headX.step(cu.headX, dt, 2.2, 0.55)
+    cs.shoulder.step(cu.shoulder, dt, 3, 0.5); cs.hipY.step(cu.hipY, dt, 6, 0.4)
+
+    const sway = sp.sway.x + n(0.31, 0.53, 0.97, 1) * 0.012 + cs.hipZ.x
+    const lean = sp.lean.x + n(0.23, 0.41, 0.83, 4) * 0.012 + cs.lean.x
     const twist = sp.twist.x + n(0.27, 0.49, 0.71, 7) * 0.015
 
     // the whole upper body: hips drop and slide a little with the sway
     if (hips) {
-      hips.position.x += sway * 0.02 / (hips.parent?.getWorldScale(new THREE.Vector3()).x || 1)
+      const sc = hips.parent?.getWorldScale(new THREE.Vector3()).x || 1
+      hips.position.x += (sway * 0.02) / sc
+      hips.position.y += cs.hipY.x / sc
     }
     this.turn(hips, X, lean)
     this.turn(hips, Z, sway)
@@ -911,10 +973,10 @@ export class RoomStage {
     this.headLag.y = damp(this.headLag.y, twist, 3, dt)
     this.turn(get('neck'), X, -lean * 0.55 + sp.headX.x * 0.4 + sighK * 0.08)
     this.turn(get('neck'), Y, sp.headY.x * 0.45 - this.headLag.y * 0.5)
-    this.turn(get('head'), Y, sp.headY.x * 0.55 + n(0.37, 0.61, 1.13, 11) * 0.035)
-    this.turn(get('head'), X, sp.headX.x * 0.6 + n(0.29, 0.67, 1.31, 13) * 0.02 - breath * 0.008)
-    this.turn(get('head'), Z, sp.tilt.x - this.headLag.x * 0.5 + n(0.19, 0.43, 0.77, 17) * 0.03)
-    for (const sd of ['L', 'R']) this.turn(get(`shoulder.${sd}`), Z, (sd === 'L' ? 1 : -1) * (breath * 0.012 + sighK * 0.03))
+    this.turn(get('head'), Y, sp.headY.x * 0.55 + n(0.37, 0.61, 1.13, 11) * 0.035 + cs.headY.x)
+    this.turn(get('head'), X, sp.headX.x * 0.6 + n(0.29, 0.67, 1.31, 13) * 0.02 - breath * 0.008 + cs.headX.x)
+    this.turn(get('head'), Z, sp.tilt.x - this.headLag.x * 0.5 + n(0.19, 0.43, 0.77, 17) * 0.03 + cs.headZ.x)
+    for (const sd of ['L', 'R']) this.turn(get(`shoulder.${sd}`), Z, (sd === 'L' ? 1 : -1) * (breath * 0.012 + sighK * 0.03 + cs.shoulder.x))
 
     // arms: wrists on the sill, carried by springs so every move has follow-through
     const g = s.gesture

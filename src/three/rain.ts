@@ -30,51 +30,87 @@ export const rainU = { value: 0 }
 export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: boolean) {
   const uRain = rainU
 
-  /* falling streaks: one line per drop, recycled through a tall box outside the house */
-  const N = mobile ? 2600 : 5200
-  const pos = new Float32Array(N * 2 * 3)
-  const seed = new Float32Array(N * 2)
-  const end = new Float32Array(N * 2)
+  /* falling drops: each is a thin camera-facing ribbon stretched along its fall (motion blur),
+     soft at the edges, bright at the head, lit warm when it passes a street lamp or the lit window.
+     A drop ends where it would land: on the sill, on her, or on the ground. */
+  const N = mobile ? 4200 : 9000
+  const quad = new THREE.PlaneGeometry(1, 1, 1, 1)
+  quad.translate(0, 0.5, 0)
+  const ig = new THREE.InstancedBufferGeometry()
+  ig.index = quad.index
+  ig.setAttribute('position', quad.getAttribute('position'))
+  ig.setAttribute('uv', quad.getAttribute('uv'))
+  const inst = new Float32Array(N * 4)
   for (let i = 0; i < N; i++) {
-    const x = (Math.random() * 2 - 1) * 14
-    const z = WALL_Z - 0.06 - Math.random() * 30
-    const s = Math.random()
-    for (let e = 0; e < 2; e++) {
-      pos.set([x, 0, z], (i * 2 + e) * 3)
-      seed[i * 2 + e] = s
-      end[i * 2 + e] = e
-    }
+    // denser close to the house so the window view is full; never inside the wall line
+    const near = Math.random() < 0.45
+    const x = near ? (Math.random() * 2 - 1) * 4 : (Math.random() * 2 - 1) * 16
+    const z = near ? WALL_Z - 0.08 - Math.random() * 6 : WALL_Z - 0.08 - Math.random() * 32
+    inst.set([x, z, Math.random(), Math.random()], i * 4)
   }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1))
-  g.setAttribute('aEnd', new THREE.BufferAttribute(end, 1))
-  const streaks = new THREE.LineSegments(
-    g,
+  ig.setAttribute('aDrop', new THREE.InstancedBufferAttribute(inst, 4))
+  ig.instanceCount = N
+  const lamps = [new THREE.Vector3(-4.6, 3.7, -8), new THREE.Vector3(1.2, 3.7, -19), new THREE.Vector3(-4.2, 3.7, -31), new THREE.Vector3(3.6, 3.7, -44)]
+  const streaks = new THREE.Mesh(
+    ig,
     new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       fog: false,
-      uniforms: { uTime: time, uRain },
+      uniforms: { uTime: time, uRain, uLamps: { value: lamps } },
       vertexShader: /* glsl */ `
-        attribute float aSeed; attribute float aEnd; uniform float uTime; uniform float uRain; varying float vA;
+        attribute vec4 aDrop; uniform float uTime; uniform float uRain; uniform vec3 uLamps[4];
+        varying vec2 vUv; varying float vA; varying vec3 vCol;
         void main(){
-          float H = 12.0;
-          float speed = 9.0 + aSeed * 3.0;
-          float y = H - mod(uTime * speed + aSeed * 97.0, H);
-          vec3 vel = normalize(vec3(-0.22, -1.0, 0.06));        // wind from the right
-          vec3 p = position + vec3(-(H - y) * 0.22, y, (H - y) * 0.06);
-          p += vel * aEnd * (0.35 + aSeed * 0.25);               // streak length
-          // only part of the drops fall in a light shower
-          vA = step(aSeed, uRain) * (0.18 + 0.22 * aEnd);
-          vec4 mv = modelViewMatrix * vec4(p, 1.0);
-          vA *= smoothstep(60.0, 8.0, -mv.z);
+          vUv = uv;
+          float H = 13.0;
+          float speed = 8.5 + aDrop.z * 3.5;
+          float fall = mod(uTime * speed + aDrop.w * 211.0, H);
+          vec3 vel = normalize(vec3(-0.2, -1.0, 0.05));                     // wind from the right
+          // where this drop would land
+          vec3 base = vec3(aDrop.x, 0.0, aDrop.y);
+          float floorY = 0.0;
+          if (abs(base.x) < 0.92 && base.z > -0.2) floorY = 0.93;           // the outer sill
+          if (length(base.xz - vec2(0.0, -0.02)) < 0.2) floorY = 1.52;      // her head
+          // head of the streak, moving down along vel from the top of the column
+          float y = floorY + H - fall;
+          vec3 head = vec3(base.x, y, base.z);
+          head.x += (y - floorY) * 0.2;  head.z -= (y - floorY) * 0.05;     // slant arrives at its landing point
+          float len = 0.42 + aDrop.z * 0.35;
+          // tail must not cross below the landing height
+          float above = max(y - floorY, 0.0);
+          len = min(len, above);
+          vec3 axis = -vel;                                                  // from head up the tail
+          vec3 toCam = normalize(cameraPosition - head);
+          vec3 side = normalize(cross(axis, toCam));
+          float w = 0.0045 + aDrop.w * 0.004;
+          vec3 p = head + axis * len * uv.y + side * w * (uv.x - 0.5) * 2.0;
+          vec4 mv = viewMatrix * vec4(p, 1.0);
+          // thin far away, a touch wider close up so it never aliases into a hard line
+          float dist = -mv.z;
+          vA = step(aDrop.z * 0.98, uRain) * (1.0 - smoothstep(6.0, 55.0, dist)) * smoothstep(0.25, 1.2, dist) * step(0.001, len);
+          // light: cool sky, warm where a lamp or the window is near
+          vec3 c = vec3(0.42, 0.48, 0.6);
+          for (int i = 0; i < 4; i++) {
+            float d = distance(head, uLamps[i]);
+            c += vec3(1.0, 0.7, 0.42) * 2.2 / (1.0 + d * d * 0.35);
+          }
+          float win = (1.0 - smoothstep(0.0, 2.5, length(vec2(head.x * 0.7, head.z)))) * smoothstep(0.6, 1.4, head.y) * (1.0 - smoothstep(2.4, 3.0, head.y));
+          c += vec3(1.0, 0.86, 0.7) * win * 0.9;
+          vCol = c;
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
-        varying float vA;
-        void main(){ gl_FragColor = vec4(vec3(0.75, 0.82, 0.95) * vA, vA); }`,
+        varying vec2 vUv; varying float vA; varying vec3 vCol;
+        void main(){
+          float across = 1.0 - abs(vUv.x - 0.5) * 2.0;
+          float edge = pow(clamp(across, 0.0, 1.0), 1.6);
+          // brightest at the head (bottom of the ribbon), fading up the tail
+          float along = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 0.7) * smoothstep(0.0, 0.08, vUv.y + 0.02);
+          float a = edge * along * vA * 0.3;
+          gl_FragColor = vec4(vCol * a, a);
+        }`,
     }),
   )
   streaks.frustumCulled = false
@@ -129,14 +165,14 @@ export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: b
           vA = (1.0 - u) * step(h(id * 5.3 + aSeed.x * 3.0), uRain * 0.9);
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_PointSize = clamp(uPx * 22.0 / -mv.z, 1.0, 6.0);
-          vA *= smoothstep(40.0, 3.0, -mv.z);
+          vA *= (1.0 - smoothstep(3.0, 40.0, -mv.z));
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
         varying float vA;
         void main(){
           float d = length(gl_PointCoord - 0.5);
-          float a = smoothstep(0.5, 0.1, d) * vA;
+          float a = (1.0 - smoothstep(0.1, 0.5, d)) * vA;
           gl_FragColor = vec4(vec3(0.82, 0.88, 0.98), a * 0.85);
         }`,
     }),
@@ -177,7 +213,7 @@ export function rippleGround(mat: THREE.MeshStandardMaterial, time: { value: num
             float ph = fract(uTime * (0.9 + s * 0.6) + s * 9.0);
             vec2 d = g - c;
             float r = length(d);
-            float ring = sin((r - ph * 0.9) * 40.0) * smoothstep(0.12, 0.0, abs(r - ph * 0.9)) * (1.0 - ph);
+            float ring = sin((r - ph * 0.9) * 40.0) * (1.0 - smoothstep(0.0, 0.12, abs(r - ph * 0.9))) * (1.0 - ph);
             grad += normalize(d + 1e-4) * ring;
           }
           vec3 nWorld = vec3(grad.x, 0.0, grad.y) * 0.5 * uRain;
@@ -186,4 +222,91 @@ export function rippleGround(mat: THREE.MeshStandardMaterial, time: { value: num
       )
   }
   mat.customProgramCacheKey = () => 'ripple-ground'
+}
+
+/** the sill gets wet in the rain: darker, glossy, beaded with drops; fully on the outer half,
+    only splashed near the edge on the inside */
+export function wetSill(mat: THREE.MeshStandardMaterial, time: { value: number }, wallZ: number) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = time
+    sh.uniforms.uRain = rainU
+    sh.uniforms.uWallZ = { value: wallZ }
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWp; uniform float uTime; uniform float uRain; uniform float uWallZ;
+        float wh(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+        // beads: one round drop per cell, size and presence vary per cell
+        vec3 beads(vec2 p, out float cover){
+          vec2 g = p * 38.0; vec2 c = floor(g); vec2 f = fract(g) - 0.5;
+          float s = wh(c); vec2 o = vec2(wh(c + 1.3), wh(c + 4.7)) - 0.5;
+          float r = 0.12 + 0.22 * s;
+          vec2 d = f - o * 0.4;
+          float m = (1.0 - smoothstep(r * 0.6, r, length(d))) * step(0.35, s);
+          cover = m;
+          return vec3(d / r * m, m);
+        }`)
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float wet = 0.0;
+        {
+          float outside = 1.0 - smoothstep(uWallZ + 0.02, uWallZ + 0.14, vWp.z);   // outer half of the sill
+          float spray = (1.0 - smoothstep(uWallZ + 0.05, uWallZ + 0.34, vWp.z)) * step(0.55, wh(floor(vWp.xz * 26.0)));
+          wet = clamp(max(outside, spray * 0.7), 0.0, 1.0) * uRain * step(0.9, vWp.y);
+          diffuseColor.rgb *= 1.0 - wet * 0.22;
+        }`,
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.08, wet);')
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          float cov;
+          vec3 b = beads(vWp.xz, cov);
+          vec3 nb = normalize(vec3(b.x * 1.4, 1.0, b.y * 1.4));
+          normal = normalize(mix(normal, (viewMatrix * vec4(nb, 0.0)).xyz, cov * wet));
+        }`,
+      )
+  }
+  mat.customProgramCacheKey = () => 'wet-sill'
+}
+
+/** window glass: beads and trickles that run down, only when it rains */
+export function rainGlass(time: { value: number }) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: time, uRain: rainU },
+    vertexShader: 'varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: /* glsl */ `
+      uniform float uTime; uniform float uRain; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+      void main(){
+        vec2 uv = vUv * vec2(1.0, 1.6);
+        // static beads
+        vec2 g = uv * 22.0; vec2 c = floor(g); vec2 f = fract(g) - 0.5;
+        float s = h(c);
+        float r = 0.08 + 0.2 * s;
+        float bead = (1.0 - smoothstep(r * 0.5, r, length(f - (vec2(h(c + 2.1), h(c + 5.3)) - 0.5) * 0.5))) * step(0.45, s);
+        // trickles: a few columns where a drop slides down leaving a thin trail
+        float col = floor(uv.x * 9.0);
+        float k = h(vec2(col, 7.0));
+        float x = fract(uv.x * 9.0) - 0.5 + sin(uv.y * 9.0 + k * 6.0) * 0.06;
+        float speed = 0.06 + k * 0.08;
+        float head = fract(-uTime * speed + k * 3.0) * 1.6;
+        float dy = uv.y - head;
+        float trail = (1.0 - smoothstep(0.0, 0.035, abs(x))) * smoothstep(0.0, 0.5, dy) * (1.0 - smoothstep(0.5, 0.9, dy)) * step(0.4, k);
+        float drop = (1.0 - smoothstep(0.0, 0.09, length(vec2(x, dy * 0.6)))) * step(0.4, k);
+        float fres = pow(clamp(1.0 - abs(dot(normalize(vN), vV)), 0.0, 1.0), 2.0);
+        float wetA = (bead * 0.55 + trail * 0.35 + drop * 0.7) * uRain;
+        vec3 col3 = vec3(0.78, 0.86, 0.95) * (0.6 + 0.6 * bead + drop);
+        float a = 0.1 + fres * 0.12 + wetA;
+        gl_FragColor = vec4(mix(vec3(0.7, 0.8, 0.88), col3, clamp(wetA * 2.0, 0.0, 1.0)), a);
+        #include <colorspace_fragment>
+      }`,
+  })
 }
