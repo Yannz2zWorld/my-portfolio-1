@@ -9,7 +9,7 @@ import { atmos, setMood, stepAtmos, snapAtmos, flashBegan, auto, startMood, auto
 import { buildSnow, snowify } from './snow'
 import { Outfit } from './outfit'
 import { Marks } from './emote'
-import { LOOKS, lookFor, type Item, type Look } from './wardrobe'
+import { LOOKS, lookFor, ITEMS, SETS, type Item, type Look } from './wardrobe'
 import { buildStreetReflection, FAR_LAYER, FOREST_LAYER } from './reflect'
 const ROOM_LAYER = 3
 import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill, wetU } from './rain'
@@ -325,21 +325,60 @@ export class RoomStage {
     const job = this.thumbQ.shift()
     if (!job || !this.outfit) return
     this.thumbBusy = true
-    const { it } = job
+    const px = this.drawThumb(job.it)
+    const S = this.thumbRT!.width
+    this.renderer.readRenderTargetPixelsAsync(this.thumbRT!, 0, 0, S, S, px).then(() => this.finishThumb(job, px, S)).catch(() => { this.thumbBusy = false; job.res('') })
+  }
+
+  /** every catalogue item in tab order, baked into sheets */
+  bakeAll(perRow = 8) {
+    const order = ['head', 'top', 'skirt', 'neck', 'face', 'ears', 'back']
+    return this.bakeThumbs([...SETS, ...order.flatMap((c) => ITEMS.filter((i) => i.cat === c))], perRow)
+  }
+  /** for the build: every catalogue picture, read back at once into sprite sheets (see scripts/thumbs.py) */
+  bakeThumbs(items: Item[], perRow = 8) {
+    const S = this.thumbRT?.width ?? (this.ensureThumbScene(), this.thumbRT!.width)
+    const sheets: string[] = []
+    const index: Record<string, [number, number, number]> = {}
+    const per = perRow * perRow
+    for (let sh = 0; sh * per < items.length; sh++) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = S * perRow
+      const g = cv.getContext('2d')!
+      items.slice(sh * per, (sh + 1) * per).forEach((it, i) => {
+        const px = this.drawThumb(it)
+        this.renderer.readRenderTargetPixels(this.thumbRT!, 0, 0, S, S, px)
+        const img = this.toImage(px, S, g)
+        const c = i % perRow, r = Math.floor(i / perRow)
+        g.putImageData(img, c * S, r * S)
+        index[it.key] = [sh, c, r]
+      })
+      sheets.push(cv.toDataURL('image/png'))
+    }
+    return { sheets, index, size: S, perRow }
+  }
+
+  /** render one catalogue item on the dress form into the picture target; returns the buffer to read into */
+  private drawThumb(it: Item) {
     this.ensureThumbScene()
     const sc = this.thumbScene!
-    // the look to show: the item alone on the form (a set shows everything)
-    const cur = this.outfit.look
+    sc.environment = this.scene.environment
+    // the look to show: the item alone on the form (a set shows everything); always from the same base,
+    // so a picture never depends on what she happens to be wearing
+    const cur = LOOKS[0]
     const blank: Partial<Look> = { head: 'none', neck: 'none', face: 'none', ears: false, back: 'none' }
     const look: Look = it.cat === 'set' ? LOOKS[+it.key.slice(4)] : { ...cur, ...blank, ...it.patch }
     const parts = { head: it.cat !== 'top' && it.cat !== 'skirt', top: it.cat === 'top' || it.cat === 'set', skirt: it.cat === 'skirt' || it.cat === 'set' }
-    const { set, form, fit } = this.outfit.showcase(look, sc, parts)
+    const { set, form, fit } = this.outfit!.showcase(look, sc, parts)
+    // under a hat the wig is pressed down as her hair is, so the hat sits on it properly
+    if (set.fit) form.traverse((o) => { if (o.userData.wig) o.scale.set(Math.min(o.scale.x, set.fit!.rh * 0.93), Math.min(o.scale.y, set.fit!.rv * 0.93), Math.min(o.scale.z, set.fit!.rh * 0.93)) })
     // frame it
     const box = new THREE.Box3()
     if (it.cat === 'top' || it.cat === 'skirt' || it.cat === 'set') box.setFromObject(form)
     else {
       box.setFromObject(set.group)
       if (box.isEmpty() || it.cat === 'face' || it.cat === 'ears') box.setFromCenterAndSize(fit.shellC.clone().add(new THREE.Vector3(0, -0.02, 0.02)), new THREE.Vector3(0.26, 0.26, 0.26))
+      // head pieces: always the whole head in frame, so small clips and big hats look in proportion
+      if (it.cat === 'head') box.union(new THREE.Box3().setFromCenterAndSize(fit.shellC.clone().add(new THREE.Vector3(0, -0.03, 0)), new THREE.Vector3(0.3, 0.3, 0.3)))
       if (it.cat === 'neck') box.union(new THREE.Box3().setFromCenterAndSize(fit.collarC, new THREE.Vector3(0.24, 0.12, 0.24)))
     }
     const c = box.getCenter(new THREE.Vector3())
@@ -354,17 +393,19 @@ export class RoomStage {
     rd.setClearColor(0x000000, 0); rd.clear()
     rd.render(sc, this.thumbCam)
     const S = this.thumbRT!.width
-    const px = new Uint8Array(S * S * 4)
     rd.setRenderTarget(prevT); rd.setClearColor(prevC, prevA)
     set.dispose(); form.removeFromParent()
     form.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); const mt = m.material as THREE.MeshToonMaterial; mt.map?.dispose(); mt.dispose() } })
-    // read the picture back without stalling the GPU (the frame keeps going while it arrives)
-    rd.readRenderTargetPixelsAsync(this.thumbRT!, 0, 0, S, S, px).then(() => this.finishThumb(job, px, S)).catch(() => { this.thumbBusy = false; job.res('') })
+    return new Uint8Array(S * S * 4)
   }
   private finishThumb(job: { res: (url: string) => void }, px: Uint8Array, S: number) {
-    // linear light to screen colour, flipped right way up
     const cv = document.createElement('canvas'); cv.width = cv.height = S
     const g = cv.getContext('2d')!
+    g.putImageData(this.toImage(px, S, g), 0, 0)
+    cv.toBlob((b) => { this.thumbBusy = false; job.res(b ? URL.createObjectURL(b) : '') }, 'image/png')
+  }
+  /** linear light to screen colour, flipped right way up */
+  private toImage(px: Uint8Array, S: number, g: CanvasRenderingContext2D) {
     const img = g.createImageData(S, S)
     const lut = new Uint8ClampedArray(256)
     for (let i = 0; i < 256; i++) { const l = i / 255; const t = 1 - Math.exp(-l * 1.25); lut[i] = Math.round(Math.pow(t, 1 / 2.2) * 255) }
@@ -372,8 +413,7 @@ export class RoomStage {
       const si = ((S - 1 - y) * S + x) * 4, di = (y * S + x) * 4
       img.data[di] = lut[px[si]]; img.data[di + 1] = lut[px[si + 1]]; img.data[di + 2] = lut[px[si + 2]]; img.data[di + 3] = px[si + 3]
     }
-    g.putImageData(img, 0, 0)
-    cv.toBlob((b) => { this.thumbBusy = false; job.res(b ? URL.createObjectURL(b) : '') }, 'image/png')
+    return img
   }
 
   /** wardrobe: wear look `id`, or null to let the weather choose */

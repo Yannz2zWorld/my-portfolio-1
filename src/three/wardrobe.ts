@@ -277,6 +277,7 @@ export function mannequin(F: BodyFit, look: Look, ramp: THREE.Texture, parts: { 
     const hs = (x: number, y: number, z: number) => F.hairR(new THREE.Vector3(x, y, z))
     wig.scale.set(Math.min(hs(1, 0.2, 0), 0.16) - 0.004, Math.min(hs(0, 1, -0.25), 0.17) - 0.006, Math.min(hs(0, 0.25, 1), 0.16) - 0.006)
     wig.position.copy(F.shellC)
+    wig.userData.wig = true
     g.add(wig)
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.042, F.shellC.y - C.y, 16), skin)
     neck.position.set(C.x, (F.shellC.y + C.y) / 2 - 0.03, C.z)
@@ -843,7 +844,7 @@ export class LookSet {
         buckle.position.set(0, rv * 0.1 + 0.014, CR * 0.99); buckle.rotation.z = Math.PI / 4
         g.add(crown, piv, brim, rib, buckle)
         g.rotation.set(-0.1, 0, 0.08)
-        fit = { rh: CR, rv: rv * 0.1 + 0.15, a0: rv * 0.1 }
+        fit = { rh: CR * 0.97, rv: rv * 0.1 + 0.075, a0: rv * 0.1 } // the cone narrows fast: hair is pressed low, into its base
         break
       }
       case 'maid': {

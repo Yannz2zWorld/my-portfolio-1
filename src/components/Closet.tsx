@@ -19,12 +19,38 @@ const TABS: { id: Cat; label: string }[] = [
   { id: 'back', label: 'Punggung' },
 ]
 
+/* pictures baked at build time into a few sprite sheets (scripts/thumbs.py): they show at once.
+   Anything not in them (a new item) is drawn live as before. */
+type Baked = { sheets: number; size: number; perRow: number; v: string; index: Record<string, [number, number, number]> }
+let baked: Promise<Baked | null> | null = null
+export function loadBaked() {
+  if (!baked) {
+    baked = fetch('./thumbs/index.json').then((r) => (r.ok ? (r.json() as Promise<Baked>) : null)).then((b) => {
+      // fetch the sheets now, so they are decoded and ready before anyone opens the editor
+      if (b) for (let i = 0; i < b.sheets; i++) { const im = new Image(); im.decoding = 'async'; im.src = `./thumbs/sheet-${i}.webp?v=${b.v}` }
+      return b
+    }).catch(() => null)
+  }
+  return baked
+}
+
 function Thumb({ stage, it }: { stage: RoomStage; it: Item }) {
   const ref = useRef<HTMLDivElement>(null)
   const [src, setSrc] = useState<string | null>(null)
+  const [sprite, setSprite] = useState<{ url: string; pos: string; size: string } | null>(null)
+  useEffect(() => {
+    let alive = true
+    loadBaked().then((b) => {
+      const at = b?.index[it.key]
+      if (!alive || !b || !at) return
+      const [sh, c, r] = at, n = b.perRow
+      setSprite({ url: `./thumbs/sheet-${sh}.webp?v=${b.v}`, pos: `${(c / (n - 1)) * 100}% ${(r / (n - 1)) * 100}%`, size: `${n * 100}% ${n * 100}%` })
+    })
+    return () => { alive = false }
+  }, [it])
   useEffect(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || sprite) return
     let alive = true
     const io = new IntersectionObserver((en) => {
       if (en.some((e) => e.isIntersecting)) {
@@ -32,12 +58,14 @@ function Thumb({ stage, it }: { stage: RoomStage; it: Item }) {
         stage.thumb(it).then((u) => alive && setSrc(u))
       }
     }, { rootMargin: '120px' })
-    io.observe(el)
-    return () => { alive = false; io.disconnect() }
-  }, [stage, it])
+    const late = setTimeout(() => io.observe(el), 250) // give the baked sheet a moment first
+    return () => { alive = false; clearTimeout(late); io.disconnect() }
+  }, [stage, it, sprite])
   return (
     <div ref={ref} className="relative aspect-square overflow-hidden rounded-xl bg-[radial-gradient(circle_at_50%_38%,#3a3b41,#1b1c20_72%)]">
-      {src ? (
+      {sprite ? (
+        <div className="h-full w-full" style={{ backgroundImage: `url(${sprite.url})`, backgroundPosition: sprite.pos, backgroundSize: sprite.size }} />
+      ) : src ? (
         <img src={src} alt="" draggable={false} className="h-full w-full object-contain" />
       ) : (
         <div className="absolute inset-0 animate-pulse bg-white/[0.04]" />

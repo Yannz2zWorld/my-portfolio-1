@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RoomStage, type CamMode } from '../three/Room'
-import { Closet } from './Closet'
+import { Closet, loadBaked } from './Closet'
 import { site, sections } from '../site'
 import { go, gsap, ScrollTrigger, reduced } from '../ui'
 
@@ -62,6 +62,7 @@ export function Hero() {
 
   // the type comes in after the lights: menu first, then the name letter by letter, then the line beside it
   useEffect(() => {
+    if (ready) { const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500)); idle(() => { loadBaked() }) }
     if (!ready && !lost) return
     const w = wrap.current
     if (!w) return
