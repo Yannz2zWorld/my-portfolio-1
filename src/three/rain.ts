@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { windS } from './wind'
 
 /*
   Weather. `weather.rain` runs 0..1 and every rain effect reads it:
@@ -58,16 +59,17 @@ export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: b
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       fog: false,
-      uniforms: { uTime: time, uRain, uLamps: { value: lamps } },
+      uniforms: { uTime: time, uRain, uLamps: { value: lamps }, uWindS: windS },
       vertexShader: /* glsl */ `
-        attribute vec4 aDrop; uniform float uTime; uniform float uRain; uniform vec3 uLamps[4];
+        attribute vec4 aDrop; uniform float uTime; uniform float uRain; uniform vec3 uLamps[4]; uniform float uWindS;
         varying vec2 vUv; varying float vA; varying vec3 vCol;
         void main(){
           vUv = uv;
           float H = 13.0;
           float speed = 8.5 + aDrop.z * 3.5;
           float fall = mod(uTime * speed + aDrop.w * 211.0, H);
-          vec3 vel = normalize(vec3(-0.2, -1.0, 0.05));                     // wind from the right
+          float slant = 0.08 + 0.17 * uWindS;
+          vec3 vel = normalize(vec3(-slant, -1.0, 0.05));                     // wind from the right
           // where this drop would land
           vec3 base = vec3(aDrop.x, 0.0, aDrop.y);
           float floorY = 0.0;
@@ -76,7 +78,7 @@ export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: b
           // head of the streak, moving down along vel from the top of the column
           float y = floorY + H - fall;
           vec3 head = vec3(base.x, y, base.z);
-          head.x += (y - floorY) * 0.2;  head.z -= (y - floorY) * 0.05;     // slant arrives at its landing point
+          head.x += (y - floorY) * slant;  head.z -= (y - floorY) * 0.05;     // slant arrives at its landing point
           float len = 0.42 + aDrop.z * 0.35;
           // tail must not cross below the landing height
           float above = max(y - floorY, 0.0);

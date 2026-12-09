@@ -3,6 +3,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { buildNight, intro, isMobile } from './outdoors'
 import { buildInterior } from './interior'
+import { buildHomeExterior } from './house'
+import { buildWindFx, stepWind, windS } from './wind'
 import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill } from './rain'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
@@ -80,6 +82,8 @@ export class RoomStage {
   private controls!: OrbitControls
   mode: CamMode = 'window'
   private lastCamZ = 3
+  private interior?: { update: () => void }
+  private clockTick = 0
   private moonLight!: THREE.DirectionalLight
   private wasRaining = false
   private move = new THREE.Vector3()
@@ -197,7 +201,9 @@ export class RoomStage {
     }
     if (new URLSearchParams(location.search).has('noshadow')) this.renderer.shadowMap.enabled = false
     this.buildRoom()
-    buildInterior(this.scene)
+    this.interior = buildInterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
+    buildHomeExterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
+    buildWindFx(this.scene, this.time, isMobile)
     buildRain(this.scene, this.time, isMobile)
     if (new URLSearchParams(location.search).has('rain')) { weather.target = 1; weather.rain = 1; weather.next = 1e9 }
     this.buildLights()
@@ -335,16 +341,16 @@ export class RoomStage {
       transparent: true,
       side: THREE.DoubleSide,
       depthWrite: false,
-      uniforms: { uTime: this.time, uSide: { value: 1 } },
+      uniforms: { uTime: this.time, uSide: { value: 1 }, uWindS: windS },
       vertexShader: /* glsl */ `
-        uniform float uTime; uniform float uSide;
+        uniform float uTime; uniform float uSide; uniform float uWindS;
         varying vec2 vUv; varying float vShade;
         void main(){
           vUv = uv;
           vec3 p = position;
           float hang = 1. - uv.y;                       // 0 at the rail, 1 at the hem
           float folds = sin(uv.x * 26.) * 0.025;
-          float gust = 0.55 + 0.45 * sin(uTime * 0.9) * sin(uTime * 0.37 + 1.3);
+          float gust = clamp(uWindS * 0.85, 0.0, 1.4);
           float wave = sin(uTime * 1.7 + uv.y * 5. + uv.x * 3.) * 0.5 + 0.5;
           float push = hang * hang * (0.10 + 0.16 * gust * wave);
           p.z += folds + push * (0.9 + uSide * 0.25);
@@ -643,8 +649,9 @@ export class RoomStage {
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = this.time
       sh.uniforms.uWind = this.windU
+      sh.uniforms.uWindS = windS
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind;')
+        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind; uniform float uWindS;')
         .replace(
           '#include <skinning_vertex>',
           /* glsl */ `#include <skinning_vertex>
@@ -663,12 +670,12 @@ export class RoomStage {
             // everything hugging the head (fringe, side locks around the face) barely moves
             float nearHead = (1. - smoothstep(0.13, 0.21, length(p.xz - vec2(0., -0.03)))) * smoothstep(1.13, 1.27, p.y);
             w *= 1. - 0.94 * nearHead;
-            float gust = 0.6 + 0.4 * sin(uTime * 0.9) * sin(uTime * 0.37 + 1.3);
+            float gust = uWindS;
             float flutter = sin(uTime * 3.1 + p.y * 11. + p.x * 7.) * 0.5 + sin(uTime * 5.3 + p.y * 23.) * 0.25;
             vec3 side = normalize(cross(uWind, vec3(0., 1., 0.)) + 1e-4);
-            transformed += uWind * w * (0.15 + 0.12 * gust * (0.7 + 0.3 * sin(uTime * 1.3 + p.y * 4.)));
-            transformed += side * w * 0.045 * flutter;
-            transformed.y += w * 0.03 * gust;
+            transformed += uWind * w * (0.04 + 0.2 * gust * (0.75 + 0.25 * sin(uTime * 1.3 + p.y * 4.)));
+            transformed += side * w * (0.02 + 0.045 * gust) * flutter;
+            transformed.y += w * 0.035 * gust * gust;
           }`,
         )
     }
@@ -1088,6 +1095,8 @@ export class RoomStage {
     this.time.value = t
 
     stepWeather(t, dt)
+    stepWind(t)
+    if ((this.clockTick += dt) > 1) { this.clockTick = 0; this.interior?.update() }
     rainU.value = weather.rain
     {
       const r = weather.rain

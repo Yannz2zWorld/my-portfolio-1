@@ -87,7 +87,65 @@ const posterTex = (seed: number) =>
     g.fillStyle = pal[1]; g.font = '600 34px sans-serif'; g.fillText(seed % 2 ? 'NIGHT' : 'YANN', 28, 360)
   })
 
-export function buildInterior(scene: THREE.Scene) {
+const wallpaperTex = (repX: number, repY: number) => {
+  const t = canvasTex(256, 256, (g) => {
+    g.fillStyle = '#eeebe4'; g.fillRect(0, 0, 256, 256)
+    // fine vertical stripes with a small repeating sprig, printed slightly off-register
+    for (let x = 0; x < 256; x += 32) { g.fillStyle = 'rgba(160,150,135,0.10)'; g.fillRect(x, 0, 3, 256) }
+    g.strokeStyle = 'rgba(140,132,118,0.22)'; g.lineWidth = 1.4
+    for (let y = 16; y < 256; y += 64)
+      for (let x = 16; x < 256; x += 64) {
+        const ox = (y / 64) % 2 ? 32 : 0
+        g.beginPath(); g.moveTo(x + ox, y + 14); g.quadraticCurveTo(x + ox + 6, y + 4, x + ox, y - 8); g.stroke()
+        g.beginPath(); g.ellipse(x + ox - 5, y + 2, 4, 2, -0.6, 0, Math.PI * 2); g.stroke()
+        g.beginPath(); g.ellipse(x + ox + 5, y - 3, 4, 2, 0.6, 0, Math.PI * 2); g.stroke()
+      }
+  })
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.repeat.set(repX, repY)
+  return t
+}
+
+const rugTex = () =>
+  canvasTex(512, 512, (g) => {
+    g.fillStyle = '#4b4f57'; g.fillRect(0, 0, 512, 512)
+    g.save(); g.translate(256, 256)
+    for (let r = 240; r > 20; r -= 26) {
+      g.strokeStyle = r % 52 ? 'rgba(200,196,186,0.35)' : 'rgba(120,64,58,0.55)'
+      g.lineWidth = 8; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.stroke()
+    }
+    for (let i = 0; i < 16; i++) {
+      g.rotate(Math.PI / 8); g.fillStyle = 'rgba(210,204,190,0.25)'
+      g.beginPath(); g.ellipse(150, 0, 30, 10, 0, 0, Math.PI * 2); g.fill()
+    }
+    g.restore()
+    const im = g.getImageData(0, 0, 512, 512)
+    for (let i = 0; i < im.data.length; i += 4) { const n = (Math.random() - 0.5) * 18; im.data[i] += n; im.data[i + 1] += n; im.data[i + 2] += n }
+    g.putImageData(im, 0, 0)
+  })
+
+const clockFace = () =>
+  canvasTex(256, 256, (g) => {
+    g.fillStyle = '#f4f1ea'; g.beginPath(); g.arc(128, 128, 124, 0, Math.PI * 2); g.fill()
+    g.strokeStyle = '#26272b'; g.lineWidth = 8; g.stroke()
+    g.fillStyle = '#26272b'
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      g.save(); g.translate(128 + Math.sin(a) * 100, 128 - Math.cos(a) * 100); g.rotate(a)
+      g.fillRect(-3, -10, 6, i % 3 ? 12 : 22); g.restore()
+    }
+  })
+
+const photoTex = (seed: number) =>
+  canvasTex(200, 260, (g) => {
+    const skies = [['#2a3550', '#c98f6a'], ['#3e5a4a', '#e3dccd'], ['#1f2430', '#8a93a6']][seed % 3]
+    const gr = g.createLinearGradient(0, 0, 0, 260); gr.addColorStop(0, skies[0]); gr.addColorStop(1, skies[1])
+    g.fillStyle = gr; g.fillRect(0, 0, 200, 260)
+    g.fillStyle = 'rgba(20,24,30,0.75)'
+    g.beginPath(); g.moveTo(0, 200); for (let x = 0; x <= 200; x += 20) g.lineTo(x, 170 + Math.sin(x * 0.05 + seed) * 18); g.lineTo(200, 260); g.lineTo(0, 260); g.fill()
+  })
+
+export function buildInterior(scene: THREE.Scene, winW = 0.78, sillY = 0.9, winTop = 2.28) {
   const mats = {
     floor: new THREE.MeshStandardMaterial({ map: floorTex(), roughness: 0.55, envMapIntensity: 0.25 }),
     wood: new THREE.MeshStandardMaterial({ map: woodTex(), roughness: 0.6, envMapIntensity: 0.2 }),
@@ -227,6 +285,108 @@ export function buildInterior(scene: THREE.Scene) {
   pb.position.set(-1.7, 2.53, 2.4)
   g.add(pb)
 
+  /* ---- walls: wallpaper above, painted wainscot below, mouldings at floor and ceiling ---- */
+  const H = 3.2
+  const paper = (w: number, h: number) => new THREE.MeshStandardMaterial({ map: wallpaperTex(w / 0.7, h / 0.7), roughness: 0.9, envMapIntensity: 0.1 })
+  const wpL = new THREE.Mesh(new THREE.PlaneGeometry(BACK - Z0, H), paper(BACK - Z0, H))
+  wpL.position.set(-W + 0.03, H / 2, (Z0 + BACK) / 2); wpL.rotation.y = Math.PI / 2; wpL.receiveShadow = true; g.add(wpL)
+  const wpR = wpL.clone(); wpR.position.x = W - 0.03; wpR.rotation.y = -Math.PI / 2; g.add(wpR)
+  const wpB = new THREE.Mesh(new THREE.PlaneGeometry(2 * W, H), paper(2 * W, H))
+  wpB.position.set(0, H / 2, BACK - 0.005); wpB.rotation.y = Math.PI; wpB.receiveShadow = true; g.add(wpB)
+  // front wall inner face, with the window cut out
+  {
+    const sh = new THREE.Shape()
+    sh.moveTo(-W, 0); sh.lineTo(W, 0); sh.lineTo(W, H); sh.lineTo(-W, H); sh.lineTo(-W, 0)
+    const hl = new THREE.Path()
+    hl.moveTo(-winW - 0.08, sillY - 0.12); hl.lineTo(-winW - 0.08, winTop + 0.08); hl.lineTo(winW + 0.08, winTop + 0.08); hl.lineTo(winW + 0.08, sillY - 0.12); hl.lineTo(-winW - 0.08, sillY - 0.12)
+    sh.holes.push(hl)
+    const fg = new THREE.ShapeGeometry(sh)
+    const fuv = fg.getAttribute('uv') as THREE.BufferAttribute
+    for (let i = 0; i < fuv.count; i++) fuv.setXY(i, fuv.getX(i) / 0.7, fuv.getY(i) / 0.7)
+    const fm = new THREE.MeshStandardMaterial({ map: wallpaperTex(1, 1), roughness: 0.9, envMapIntensity: 0.1 })
+    const fw = new THREE.Mesh(fg, fm)
+    fw.position.z = Z0 + 0.004
+    fw.receiveShadow = true
+    g.add(fw)
+  }
+  const wain = new THREE.MeshStandardMaterial({ color: '#e9e7e1', roughness: 0.5, envMapIntensity: 0.15 })
+  const wainH = 0.95
+  const wainscot = (len: number, x: number, z: number, ry: number) => {
+    const grp = new THREE.Group()
+    const back = new THREE.Mesh(new THREE.BoxGeometry(len, wainH, 0.02), wain)
+    back.position.y = wainH / 2; back.receiveShadow = true; grp.add(back)
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), wain); rail.position.set(0, wainH, 0.02); grp.add(rail)
+    const base = new THREE.Mesh(new THREE.BoxGeometry(len, 0.14, 0.035), wain); base.position.set(0, 0.07, 0.015); grp.add(base)
+    const n = Math.max(1, Math.round(len / 0.75))
+    for (let i = 0; i < n; i++) {
+      const cx = -len / 2 + (i + 0.5) * (len / n)
+      const pw = len / n - 0.16
+      for (const [w2, h2, px, py] of [[pw, 0.025, cx, 0.3], [pw, 0.025, cx, 0.78], [0.025, 0.5, cx - pw / 2, 0.54], [0.025, 0.5, cx + pw / 2, 0.54]] as number[][]) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w2, h2, 0.018), wain)
+        m.position.set(px, py, 0.018); grp.add(m)
+      }
+    }
+    grp.position.set(x, 0, z); grp.rotation.y = ry
+    g.add(grp)
+  }
+  wainscot(BACK - Z0, -W + 0.045, (Z0 + BACK) / 2, Math.PI / 2)
+  wainscot(BACK - Z0, W - 0.045, (Z0 + BACK) / 2, -Math.PI / 2)
+  wainscot(2 * W, 0, BACK - 0.02, Math.PI)
+  // crown moulding along the ceiling
+  for (const [len, x, z, ry] of [[BACK - Z0, -W + 0.05, (Z0 + BACK) / 2, Math.PI / 2], [BACK - Z0, W - 0.05, (Z0 + BACK) / 2, -Math.PI / 2], [2 * W, 0, BACK - 0.04, Math.PI], [2 * W, 0, Z0 + 0.05, 0]] as number[][]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.08), wain)
+    m.position.set(x, H - 0.06, z); m.rotation.y = ry; g.add(m)
+  }
+
+  /* ---- more of a home ---- */
+  // patterned rug over the plain one
+  const rugTop = new THREE.Mesh(new THREE.CircleGeometry(1.24, 48), new THREE.MeshStandardMaterial({ map: rugTex(), roughness: 1, envMapIntensity: 0.05 }))
+  rugTop.rotation.x = -Math.PI / 2; rugTop.position.set(-0.2, 0.016, 3.2); rugTop.receiveShadow = true; g.add(rugTop)
+  // blanket folded over the end of the bed, and a throw
+  box(1.94, 0.05, 0.9, new THREE.MeshStandardMaterial({ color: '#6e7f95', roughness: 0.95 }), bx, 0.585, bz + 0.62)
+  box(1.96, 0.06, 0.2, new THREE.MeshStandardMaterial({ color: '#5c6b80', roughness: 0.95 }), bx, 0.62, bz + 1.0)
+  // nightstand with a lamp by the bed head
+  const nx = W - 0.3, nz = bz - 1.35
+  box(0.46, 0.55, 0.42, mats.wood, nx, 0.275, nz)
+  box(0.42, 0.012, 0.02, mats.metal, nx, 0.42, nz - 0.215)
+  box(0.12, 0.2, 0.12, mats.white, nx, 0.65, nz)
+  const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.2, 24, 1, true), new THREE.MeshStandardMaterial({ color: '#f3e9d8', roughness: 0.8, side: THREE.DoubleSide, emissive: new THREE.Color('#ffcf94'), emissiveIntensity: 0.9 }))
+  lampShade.position.set(nx, 0.85, nz); g.add(lampShade)
+  // wardrobe on the right wall near the door
+  const wx = W - 0.34, wz = 5.75
+  box(0.6, 2.1, 1.2, mats.wood, wx, 1.05, wz)
+  box(0.02, 1.9, 0.56, mats.wood, wx - 0.31, 1.05, wz - 0.29)
+  box(0.02, 1.9, 0.56, mats.wood, wx - 0.31, 1.05, wz + 0.29)
+  for (const oz of [-0.04, 0.04]) box(0.03, 0.22, 0.02, mats.metal, wx - 0.33, 1.1, wz + oz)
+  // wall clock above the desk, hands keep real time
+  const clock = new THREE.Mesh(new THREE.CircleGeometry(0.2, 40), new THREE.MeshStandardMaterial({ map: clockFace(), roughness: 0.4 }))
+  clock.position.set(-W + 0.06, 2.15, 2.3); clock.rotation.y = Math.PI / 2; g.add(clock)
+  const handM = new THREE.MeshBasicMaterial({ color: '#202126' })
+  const hourH = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.1, 0.004), handM); hourH.geometry.translate(0, 0.045, 0)
+  const minH = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.15, 0.004), handM); minH.geometry.translate(0, 0.07, 0)
+  for (const h of [hourH, minH]) { h.position.set(-W + 0.065, 2.15, 2.3); h.rotation.y = Math.PI / 2; g.add(h) }
+  // framed photos above the bed
+  ;[0, 1, 2].forEach((i) => {
+    const fr = box(0.02, 0.36, 0.28, mats.dark, W - 0.03, 1.55 + (i % 2) * 0.12, bz - 0.5 + i * 0.4)
+    fr.castShadow = false
+    const ph = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.29), new THREE.MeshStandardMaterial({ map: photoTex(i), roughness: 0.5 }))
+    ph.position.set(W - 0.045, 1.55 + (i % 2) * 0.12, bz - 0.5 + i * 0.4); ph.rotation.y = -Math.PI / 2; g.add(ph)
+  })
+  // desk things: a stack of notebooks, headphones block, a pen pot
+  box(0.22, 0.03, 0.3, new THREE.MeshStandardMaterial({ color: '#3b4a5c', roughness: 0.8 }), dx + 0.12, 0.785, dz - 0.15)
+  box(0.2, 0.025, 0.28, new THREE.MeshStandardMaterial({ color: '#c9c2b4', roughness: 0.8 }), dx + 0.12, 0.81, dz - 0.15)
+  const pot2 = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.1, 16), mats.dark); pot2.position.set(dx - 0.2, 0.82, dz + 0.45); g.add(pot2)
+  // ceiling: a light plaster with the pendant rose
+  const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.03, 32), wain); rose.position.set(-1.7, H - 0.015, 2.4); g.add(rose)
+
   scene.add(g)
-  return g
+  const update = () => {
+    const d = new Date()
+    const m = d.getMinutes() + d.getSeconds() / 60
+    const h = (d.getHours() % 12) + m / 60
+    minH.rotation.x = -(m / 60) * Math.PI * 2
+    hourH.rotation.x = -(h / 12) * Math.PI * 2
+  }
+  update()
+  return { group: g, update }
 }

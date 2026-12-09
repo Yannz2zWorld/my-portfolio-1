@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { rainU, rippleGround } from './rain'
+import { swayFoliage } from './wind'
 
 /*
   Night outside the window: a quiet housing street at the edge of a pine forest.
@@ -170,6 +171,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
       if (seen.has(mat)) continue
       seen.add(mat)
       const m = mat as THREE.MeshStandardMaterial
+      if (m.name === 'Leaves') { m.alphaTest = 0.4; m.alphaToCoverage = !isMobile; m.side = THREE.DoubleSide }
       if (m.name === 'Needles') {
         m.alphaTest = 0.4; m.alphaToCoverage = !isMobile; m.transparent = false; m.side = THREE.DoubleSide
         m.color.setRGB(1.6, 1.8, 1.65)
@@ -184,12 +186,17 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
 
   // the inner cone only fills the crown with shade; it must never catch light itself
   const core = new THREE.MeshBasicMaterial({ color: '#040706', fog: true })
+  swayFoliage(core, time)
+  for (const a of Object.values(assets)) for (const mm of a.meshes) if (mm.mat.name === 'Needles' || mm.mat.name === 'Leaves') { if (!(mm.mat as any).__sway) { swayFoliage(mm.mat, time); (mm.mat as any).__sway = 1 } }
   for (const a of Object.values(assets)) for (const mm of a.meshes) if (mm.mat.name === 'NeedleCore') mm.mat = core
 
   const put = (name: string, list: THREE.Matrix4[], shadow = true) => {
     const a = assets[name]
     if (!a || !list.length) return
     for (const { geo, mat, local } of a.meshes) {
+      // bushes are full enough on their own; their dark core only shows as a hard shape
+      if (name.startsWith('Bush') && mat.name === 'NeedleCore') continue
+      if (name.startsWith('Bush') && (mat as THREE.Material).type === 'MeshBasicMaterial') continue
       const im = new THREE.InstancedMesh(geo, mat, list.length)
       list.forEach((M, i) => im.setMatrixAt(i, M.clone().multiply(local)))
       im.castShadow = shadow
@@ -360,14 +367,22 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
     scene.add(mist)
   }
 
+  // bushes: along the house fronts, by the fences, and a few by the street
+  const bushes: THREE.Matrix4[] = []
+  for (const [x, z, sc] of [[-11.5, -11.2, 1], [-6.4, -12.4, 0.9], [-12.8, -15.6, 1.2], [7.2, -15.2, 1], [12.4, -17.1, 1.1], [6.4, -20.5, 0.8],
+    [-3.6, -6.2, 0.8], [2.4, -9.5, 0.9], [-5.8, -28.5, 1.2], [4.8, -26, 1], [17, -27.5, 1.1], [-2.6, -32.5, 0.9], [5.2, -6.2, 0.7], [-4.6, -5.6, 0.75]])
+    bushes.push(at(x, z, r(0, 6.28), sc * r(0.85, 1.15)))
+  put('Bush_A', bushes.filter((_, i) => i % 2 === 0))
+  put('Bush_B', bushes.filter((_, i) => i % 2 === 1))
+
   // pines: detailed near the clearing, light versions deep in the forest
   const near: Record<string, THREE.Matrix4[]> = { Pine_A: [], Pine_B: [], Pine_C: [] }
   const far: THREE.Matrix4[] = []
   const kinds = ['Pine_A', 'Pine_B', 'Pine_C'] as const
   const clear = (x: number, z: number) => {
     const path = Math.abs(x + 1.6 + (z + 30) * 0.1) < 2.6
-    const houses = [[-9, -15], [-5, -36], [9.5, -19], [21, -31]].some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 6.5)
-    const view = Math.abs(x) < 4 + (-z) * 0.18 && z > -26 // keep the view from the window open
+    const houses = [[-9, -15], [-5, -36], [9.5, -19], [21, -31]].some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 8.5)
+    const view = (Math.abs(x) < 7.5 + (-z) * 0.2 && z > -30) || (Math.abs(x) < 11 && z > -9) // keep the view from the window and the house front open
     return path || houses || view
   }
   let tries = 0
@@ -386,8 +401,8 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
     }
   }
   // a few close ones that frame the window
-  near.Pine_B.push(at(-6.2, -5, 0.5, 1.1), at(6.8, -6.5, 2.1, 1.05))
-  near.Pine_C.push(at(-8.4, -7.5, 1.2, 1.2), at(5.2, -9.5, 0.7, 1.0))
+  near.Pine_B.push(at(-12.5, -9, 0.5, 0.95), at(13, -10.5, 2.1, 0.95))
+  near.Pine_C.push(at(-14.5, -13, 1.2, 1.05), at(11.5, -14.5, 0.7, 0.9))
   for (const k of kinds) put(k, near[k])
   put('Pine_Far', far, false)
 }
