@@ -9,11 +9,12 @@ import { rainU } from './rain'
   Phones get a quarter-size mirror updated every other frame; desktops a sharp one.
 */
 
-export const FAR_LAYER = 1 // far forest and effects: seen by the main camera, not mirrored
+export const FAR_LAYER = 1 // weather and mist: seen by the main camera, never mirrored
+export const FOREST_LAYER = 2 // far forest: mirrored on desktop only
 
 export function buildStreetReflection(scene: THREE.Scene, time: { value: number }, mobile: boolean) {
-  const w = Math.round(window.innerWidth * Math.min(window.devicePixelRatio, 2) * (mobile ? 0.25 : 0.6))
-  const h = Math.round(window.innerHeight * Math.min(window.devicePixelRatio, 2) * (mobile ? 0.25 : 0.6))
+  const w = Math.round(window.innerWidth * Math.min(window.devicePixelRatio, 2) * (mobile ? 0.5 : 1.0))
+  const h = Math.round(window.innerHeight * Math.min(window.devicePixelRatio, 2) * (mobile ? 0.5 : 1.0))
   const rough = new THREE.TextureLoader().load('./asphalt_rough.jpg')
   rough.wrapS = rough.wrapT = THREE.RepeatWrapping
 
@@ -60,9 +61,9 @@ export function buildStreetReflection(scene: THREE.Scene, time: { value: number 
         float edge = 0.25 * texture2D(tRough, vW.xz * 0.6).g;
         float pool = 1.0 - smoothstep(0.85, 1.15, length(pq) + edge);
         // smaller pools in the yard
-        float yard = (1.0 - smoothstep(0.08, 0.3, texture2D(tRough, vW.xz * 0.11 + 0.37).g)) * (1.0 - smoothstep(6.0, 9.0, abs(vW.x))) * step(vW.z, 0.2);
+        float yard = (1.0 - smoothstep(0.08, 0.3, texture2D(tRough, vW.xz * 0.11 + 0.37).g)) * step(vW.z, 0.2);
         puddle = max(puddle, max(pool, yard * 0.85));
-        float damp = onRoad * (0.18 + uRain * 0.35) + (1.0 - onRoad) * uRain * 0.06;
+        float damp = onRoad * (0.18 + uRain * 0.35) + (1.0 - onRoad) * (0.05 + uRain * 0.12);
         float wet = clamp(puddle + damp, 0.0, 1.0);
         // rain rings bend the mirrored image
         vec2 g = vW.xz * 2.2; vec2 dist = vec2(0.0);
@@ -90,10 +91,10 @@ export function buildStreetReflection(scene: THREE.Scene, time: { value: number 
       }`,
   }
 
-  const geo = new THREE.PlaneGeometry(44, 99)
+  const geo = new THREE.PlaneGeometry(400, 300)
   const mirror = new Reflector(geo, {
-    textureWidth: Math.max(256, w),
-    textureHeight: Math.max(256, h),
+    textureWidth: Math.min(2560, Math.max(512, w)),
+    textureHeight: Math.min(1600, Math.max(512, h)),
     clipBias: 0.01,
     shader,
     multisample: mobile ? 0 : 4,
@@ -111,10 +112,11 @@ export function buildStreetReflection(scene: THREE.Scene, time: { value: number 
   mirror.getReflectionCamera = (cam: THREE.Camera) => {
     const rc = getCam(cam)
     rc.layers.set(0)
+    if (!mobile) rc.layers.enable(FOREST_LAYER)
     return rc
   }
   mirror.rotation.x = -Math.PI / 2
-  mirror.position.set(0, 0.014, -49.2) // spans from the house wall out to the end of the street
+  mirror.position.set(0, 0.014, -149.7) // spans from the house wall out to the end of the street
   mirror.renderOrder = 2
 
   // phones: refresh the mirror every other frame

@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { rainU, rippleGround } from './rain'
 import { swayFoliage } from './wind'
-import { FAR_LAYER } from './reflect'
+import { FAR_LAYER, FOREST_LAYER } from './reflect'
 
 /*
   Night outside the window: a quiet housing street at the edge of a pine forest.
@@ -204,7 +204,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
       im.castShadow = shadow
       im.receiveShadow = true
       im.computeBoundingSphere()
-      if (name === 'Pine_Far') im.layers.set(FAR_LAYER)
+      if (name === 'Pine_Far') im.layers.set(FOREST_LAYER)
       scene.add(im)
     }
   }

@@ -5,7 +5,7 @@ import { buildNight, intro, isMobile } from './outdoors'
 import { buildInterior } from './interior'
 import { buildHomeExterior } from './house'
 import { buildWindFx, stepWind, windS } from './wind'
-import { buildStreetReflection, FAR_LAYER } from './reflect'
+import { buildStreetReflection, FAR_LAYER, FOREST_LAYER } from './reflect'
 import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill } from './rain'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
@@ -207,6 +207,7 @@ export class RoomStage {
     buildWindFx(this.scene, this.time, isMobile)
     buildStreetReflection(this.scene, this.time, isMobile)
     this.camera.layers.enable(FAR_LAYER)
+    this.camera.layers.enable(FOREST_LAYER)
     buildRain(this.scene, this.time, isMobile)
     if (new URLSearchParams(location.search).has('rain')) { weather.target = 1; weather.rain = 1; weather.next = 1e9 }
     this.buildLights()
