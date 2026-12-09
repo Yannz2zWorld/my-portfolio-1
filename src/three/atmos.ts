@@ -188,3 +188,40 @@ export function snapAtmos() {
     ;(cur as unknown as Record<string, number | number[]>)[key] = Array.isArray(b) ? [...b] : b
   }
 }
+
+/* ---- automatic day and weather: the sky runs on its own ----
+   Starts at the visitor's own time of day, then moves through the day faster than real time
+   (a few minutes per full day). Night may turn to rain or a storm, a day may bring snow. */
+const SLOTS: Mood[] = ['night', 'sunrise', 'day', 'sunset']
+const STAY: Record<Mood, [number, number]> = {
+  night: [70, 100], rain: [60, 85], storm: [45, 60], sunrise: [38, 50], day: [70, 100], sunset: [38, 50], snow: [70, 95],
+}
+export const auto = { on: true, slot: 0, next: 0 }
+
+function pickFor(slot: Mood): Mood {
+  const r = Math.random()
+  if (slot === 'night') return r < 0.22 ? 'rain' : r < 0.36 ? 'storm' : 'night'
+  if (slot === 'day') return r < 0.25 ? 'snow' : 'day'
+  return slot
+}
+
+/** the mood to open with: what the sky looks like where the visitor is, right now */
+export function startMood(t: number): Mood {
+  const h = new Date().getHours() + new Date().getMinutes() / 60
+  const slot = h >= 5 && h < 7 ? 1 : h >= 7 && h < 16.5 ? 2 : h >= 16.5 && h < 18.75 ? 3 : 0
+  auto.slot = slot
+  const m = SLOTS[slot]
+  const [a, b] = STAY[m]
+  auto.next = t + a + Math.random() * (b - a)
+  return m
+}
+
+/** when it is time, the next mood in the day; otherwise null */
+export function autoStep(t: number): Mood | null {
+  if (!auto.on || t < auto.next) return null
+  auto.slot = (auto.slot + 1) % SLOTS.length
+  const m = pickFor(SLOTS[auto.slot])
+  const [a, b] = STAY[m]
+  auto.next = t + a + Math.random() * (b - a)
+  return m
+}

@@ -24,7 +24,13 @@ export function stepWeather(t: number, dt: number) {
   }
   const k = 1 - Math.exp(-dt / 5)
   weather.rain += (weather.target - weather.rain) * k
+  // wet ground: soaks fast in rain, dries slowly after it (puddles linger, then shrink away)
+  const w = wetU.value
+  wetU.value = weather.rain > w ? w + (weather.rain - w) * (1 - Math.exp(-dt / 2.5)) : Math.max(weather.rain, w - dt / 55)
 }
+
+/** how wet the ground and sill are: follows the rain up, lags behind it on the way down */
+export const wetU = { value: 0 }
 
 /** shared rain amount for every shader that reacts to the weather */
 export const rainU = { value: 0 }
@@ -194,15 +200,16 @@ export function rippleGround(mat: THREE.MeshStandardMaterial, time: { value: num
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = time
     sh.uniforms.uRain = uRain
+    sh.uniforms.uWet = wetU
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;')
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWp; uniform float uTime; uniform float uRain;\nfloat rh(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWp; uniform float uTime; uniform float uRain; uniform float uWet;\nfloat rh(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }')
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.45 + 0.04, uRain);`,
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.45 + 0.04, uWet);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -234,7 +241,7 @@ export function rippleGround(mat: THREE.MeshStandardMaterial, time: { value: num
 export function wetSill(mat: THREE.MeshStandardMaterial, time: { value: number }, wallZ: number) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = time
-    sh.uniforms.uRain = rainU
+    sh.uniforms.uRain = wetU
     sh.uniforms.uWallZ = { value: wallZ }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
