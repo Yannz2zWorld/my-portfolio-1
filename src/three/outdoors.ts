@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { rainU, rippleGround } from './rain'
 import { swayFoliage } from './wind'
+import { FAR_LAYER } from './reflect'
 
 /*
   Night outside the window: a quiet housing street at the edge of a pine forest.
@@ -85,7 +86,7 @@ export function buildNight(scene: THREE.Scene, time: { value: number }) {
   const fg = new THREE.BufferGeometry()
   fg.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   fg.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1))
-  const flies = new THREE.Points(
+  const flies: THREE.Points = new THREE.Points(
     fg,
     new THREE.ShaderMaterial({
       transparent: true,
@@ -112,6 +113,7 @@ export function buildNight(scene: THREE.Scene, time: { value: number }) {
         }`,
     }),
   )
+  flies.layers.set(FAR_LAYER)
   scene.add(flies)
 }
 
@@ -202,6 +204,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
       im.castShadow = shadow
       im.receiveShadow = true
       im.computeBoundingSphere()
+      if (name === 'Pine_Far') im.layers.set(FAR_LAYER)
       scene.add(im)
     }
   }
@@ -364,6 +367,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
     mist.rotation.x = -Math.PI / 2
     mist.position.set(sc * 2, y, -38)
     mist.renderOrder = 3
+    mist.layers.set(FAR_LAYER)
     scene.add(mist)
   }
 

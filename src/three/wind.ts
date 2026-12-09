@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { FAR_LAYER } from './reflect'
 
 /*
   Wind from the right. A steady breeze with gusts every so often: in a gust her hair streams
@@ -115,6 +116,7 @@ export function buildWindFx(scene: THREE.Scene, time: { value: number }, mobile:
     }),
   )
   leaves.frustumCulled = false
+  leaves.layers.set(FAR_LAYER)
   scene.add(leaves)
 
   /* wind lines: a few long thin strokes that sweep across in a gust, as drawn in anime */
@@ -159,6 +161,7 @@ export function buildWindFx(scene: THREE.Scene, time: { value: number }, mobile:
     l.position.set(0, 0.8 + Math.random() * 1.9, -0.8 - Math.random() * 4)
     l.frustumCulled = false
     l.renderOrder = 7
+    l.layers.set(FAR_LAYER)
     lines.push(l)
     scene.add(l)
   }

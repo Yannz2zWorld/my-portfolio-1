@@ -5,6 +5,7 @@ import { buildNight, intro, isMobile } from './outdoors'
 import { buildInterior } from './interior'
 import { buildHomeExterior } from './house'
 import { buildWindFx, stepWind, windS } from './wind'
+import { buildStreetReflection, FAR_LAYER } from './reflect'
 import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill } from './rain'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
@@ -204,6 +205,8 @@ export class RoomStage {
     this.interior = buildInterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
     buildHomeExterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
     buildWindFx(this.scene, this.time, isMobile)
+    buildStreetReflection(this.scene, this.time, isMobile)
+    this.camera.layers.enable(FAR_LAYER)
     buildRain(this.scene, this.time, isMobile)
     if (new URLSearchParams(location.search).has('rain')) { weather.target = 1; weather.rain = 1; weather.next = 1e9 }
     this.buildLights()
@@ -412,7 +415,7 @@ export class RoomStage {
     key.shadow.camera.far = 8
     key.shadow.bias = -0.0004
     key.shadow.normalBias = 0.012
-    key.shadow.radius = 3
+    key.shadow.radius = isMobile ? 2 : 4
     this.scene.add(key, key.target)
     this.moonLight = undefined as unknown as THREE.DirectionalLight
     const moon = new THREE.DirectionalLight('#9fb4e0', 1.15)
@@ -610,7 +613,7 @@ export class RoomStage {
     const list: THREE.SkinnedMesh[] = []
     root.traverse((o) => {
       const m = o as THREE.SkinnedMesh
-      if (m.isSkinnedMesh && m.visible && (m.material as THREE.Material).name !== 'Face') list.push(m)
+      if (m.isSkinnedMesh && m.visible && !['Face', 'Skirt'].includes((m.material as THREE.Material).name)) list.push(m)
     })
     for (const m of list) {
       const src = m.material as THREE.MeshToonMaterial
@@ -1177,7 +1180,7 @@ export class RoomStage {
       this.lastCamZ = cp.z
     }
     this.camera.updateMatrixWorld()
-    this.outlineU.uW.value = 0.0011 + 0.00045 * this.camera.position.distanceTo(this.character.position.clone().setY(1.2))
+    this.outlineU.uW.value = Math.min(0.0024, 0.0011 + 0.00045 * this.camera.position.distanceTo(this.character.position.clone().setY(1.2)))
     {
       const vm = this.camera.matrixWorldInverse
       const toV = (v: THREE.Vector3, out: THREE.Vector3) => out.copy(v).transformDirection(vm)

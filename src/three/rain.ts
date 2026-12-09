@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { windS } from './wind'
+import { FAR_LAYER } from './reflect'
 
 /*
   Weather. `weather.rain` runs 0..1 and every rain effect reads it:
@@ -117,6 +118,7 @@ export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: b
   )
   streaks.frustumCulled = false
   streaks.renderOrder = 6
+  streaks.layers.set(FAR_LAYER)
   scene.add(streaks)
 
   /* splashes: each point is a little drop that jumps from a surface and falls back,
@@ -181,6 +183,7 @@ export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: b
   )
   splashes.frustumCulled = false
   splashes.renderOrder = 6
+  splashes.layers.set(FAR_LAYER)
   scene.add(splashes)
 
   return { uRain }

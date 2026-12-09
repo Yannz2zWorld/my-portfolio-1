@@ -133,13 +133,6 @@ export function Hero() {
               </button>
             ))}
           </div>
-          {mode !== 'window' && (
-            <p className="max-w-[260px] rounded-lg bg-black/55 px-3 py-2 text-right text-[12px] leading-snug text-paper/85 backdrop-blur-md">
-              {mode === 'orbit'
-                ? 'Kamera berputar sendiri. Geser untuk mengitari dia, cubit atau scroll untuk mendekat.'
-                : 'Bebas ke mana saja, juga keluar rumah. Geser untuk melihat, tombol di kiri bawah untuk bergerak. Di laptop: W A S D, Q dan E.'}
-            </p>
-          )}
         </div>
       )}
 
