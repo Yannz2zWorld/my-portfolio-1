@@ -99,16 +99,16 @@ export function Closet({ stage, onClose }: { stage: RoomStage; onClose: () => vo
   const follow = () => { stage.setLook(null); setAuto(true); setLook(stage.currentLook) }
 
   return (
-    <div className="absolute inset-0 z-40 select-none">
+    <div className="pointer-events-none absolute inset-0 z-40 select-none">
       {/* the top bar over the 3D view */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between px-[max(16px,4vw)] pt-[max(14px,env(safe-area-inset-top))]">
-        <p className="rounded-full bg-black/55 px-4 py-2 text-[13px] font-medium text-paper backdrop-blur-md">Avatar · geser untuk memutar</p>
+        <p className="rounded-full bg-black/55 px-4 py-2 text-[13px] font-medium text-paper backdrop-blur-md">Avatar · geser untuk memutar, cubit untuk zoom</p>
         <button onClick={onClose} className="pointer-events-auto min-h-[40px] rounded-full bg-paper px-5 text-[13px] font-semibold text-ink-950">
           Selesai
         </button>
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 flex h-[56%] flex-col rounded-t-3xl bg-[#121316]/95 text-paper shadow-[0_-20px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[440px] md:rounded-none md:rounded-l-3xl">
+      <div className="pointer-events-auto absolute inset-x-0 bottom-0 flex h-[56%] flex-col rounded-t-3xl bg-[#121316]/95 text-paper shadow-[0_-20px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[440px] md:rounded-none md:rounded-l-3xl">
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/15 md:hidden" />
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 pb-2 pt-3">
           {TABS.map((t) => (

@@ -261,6 +261,11 @@ export class RoomStage {
       c.maxPolarAngle = Math.PI * 0.62
       c.rotateSpeed = 0.9
       c.enableDamping = true
+      // two fingers (or right-drag) slide the view to look closely at a piece; pinch or scroll to zoom
+      c.enablePan = true
+      c.screenSpacePanning = true
+      c.panSpeed = 0.8
+      c.minDistance = 0.3
       // her house is taken away while she is dressed, so the camera can circle her freely
       this.closetHidden = []
       const hb = new THREE.Box3(new THREE.Vector3(-6.5, -0.6, -0.4), new THREE.Vector3(6.5, 7.5, 8.5)), ob = new THREE.Box3()
@@ -2032,6 +2037,13 @@ export class RoomStage {
           this.controls.target.z += nz - cp.z
           cp.z = nz
         }
+      }
+      // dressing her: the view can slide, but stays on her
+      if (this.closet) {
+        const tg = this.controls.target, lim = new THREE.Vector3(0, 1.0, 0.05)
+        const d = tg.clone().sub(lim)
+        d.x = THREE.MathUtils.clamp(d.x, -0.45, 0.45); d.y = THREE.MathUtils.clamp(d.y, -0.7, 0.6); d.z = THREE.MathUtils.clamp(d.z, -0.45, 0.45)
+        tg.copy(lim).add(d)
       }
       this.collideCamera(cp)
       this.lastCamZ = cp.z
