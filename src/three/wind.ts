@@ -9,6 +9,9 @@ import { FAR_LAYER } from './reflect'
 */
 
 export const windS = { value: 0.35 }
+/** where the wind blows (world, horizontal unit vector): it wanders, and each gust can swing it round */
+export const windDir = { value: new THREE.Vector3(-1, 0, 0.3).normalize() }
+const head = { ang: Math.atan2(0.3, -1), target: Math.atan2(0.3, -1), drift: 0 }
 /** the steady part of the wind, set by the weather mode (0.35 is a breeze, ~1 is a storm) */
 export const windBase = { value: 0.35 }
 const g = { next: 6, start: -1, dur: 3, peak: 1.2 }
@@ -24,7 +27,13 @@ export function stepWind(t: number) {
     const stormy = windBase.value > 0.7
     if (stormy) g.peak += 0.35
     g.next = t + g.dur + (stormy ? 2 + Math.random() * 4 : 7 + Math.random() * 9)
+    // a gust comes from somewhere new: mostly a swing of up to ~110 degrees, now and then a full turn
+    head.target = head.ang + (Math.random() < 0.15 ? Math.PI * (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 0.3) : (Math.random() * 2 - 1) * 1.9)
   }
+  // the heading eases toward its target and never sits perfectly still
+  head.ang += (head.target - head.ang) * 0.012
+  const wobble = 0.35 * Math.sin(t * 0.21) + 0.18 * Math.sin(t * 0.57 + 1.7)
+  windDir.value.set(Math.cos(head.ang + wobble), 0, Math.sin(head.ang + wobble))
   let gust = 0
   if (g.start >= 0) {
     const k = (t - g.start) / g.dur
@@ -42,8 +51,9 @@ export function swayFoliage(mat: THREE.Material, time: { value: number }) {
     prev(sh, r)
     sh.uniforms.uTime = time
     sh.uniforms.uWindS = windS
+    sh.uniforms.uWindDir = windDir
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uWindS;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uWindS; uniform vec3 uWindDir;')
       .replace(
         '#include <project_vertex>',
         `vec4 mvPosition = vec4(transformed, 1.0);
@@ -58,8 +68,7 @@ export function swayFoliage(mat: THREE.Material, time: { value: number }) {
           float hgt = clamp((mvPosition.y - root.y) / 12.0, 0.0, 1.0);
           float ph = dot(root.xz, vec2(0.37, 0.71));
           float sway = (0.35 + 0.65 * uWindS) * (0.55 + 0.45 * sin(uTime * 1.3 + ph)) + 0.12 * sin(uTime * 3.1 + ph * 2.0 + mvPosition.y);
-          mvPosition.x -= hgt * hgt * sway * 0.55;
-          mvPosition.z += hgt * hgt * sway * 0.12;
+          mvPosition.xz += uWindDir.xz * hgt * hgt * sway * 0.56;
         }
         mvPosition = viewMatrix * mvPosition;
         gl_Position = projectionMatrix * mvPosition;`,

@@ -1,11 +1,9 @@
 import * as THREE from 'three'
+import { LookSet, LOOKS, type BodyFit, type Look } from './wardrobe'
 
 /*
-  What she wears with the season, and the small things on her face:
-  summer: a straw sun hat with a ribbon, short sleeves (the sleeve below the elbow is cut away);
-  winter: a knitted beanie with a pompom, a striped scarf, a quilted jacket over the blouse,
-  rosy cheeks and breath that clouds in the cold air.
-  Each piece pops on with a little spring when the season changes.
+  Her outfit: dresses her in a look from the wardrobe (see wardrobe.ts), measuring her once so every
+  piece fits; swaps looks with a small pop; keeps the winter jacket, rosy cheeks and cold breath.
 */
 
 type Lit = (mat: THREE.Material, name: string) => void
@@ -21,71 +19,21 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   return t
 }
 
-const strawTex = () => canvasTex(256, 256, (g) => {
-  g.fillStyle = '#dcc38c'; g.fillRect(0, 0, 256, 256)
-  // woven straw: alternating short bands, light and shade
-  for (let y = 0; y < 256; y += 8)
-    for (let x = 0; x < 256; x += 16) {
-      const o = (y / 8) % 2 ? 8 : 0
-      g.fillStyle = `rgba(255,240,200,${0.25 + Math.random() * 0.2})`
-      g.fillRect(x + o, y, 12, 5)
-      g.fillStyle = 'rgba(120,90,40,0.25)'
-      g.fillRect(x + o + 12, y, 2, 8)
-    }
-}, [6, 2])
-
-const knitTex = (base: string, rib: string) => canvasTex(128, 128, (g) => {
-  g.fillStyle = base; g.fillRect(0, 0, 128, 128)
-  // ribbed knit: vertical columns of little v stitches
-  for (let x = 0; x < 128; x += 8)
-    for (let y = 0; y < 128; y += 6) {
-      g.strokeStyle = rib; g.lineWidth = 1.6
-      g.beginPath(); g.moveTo(x + 1, y); g.lineTo(x + 4, y + 5); g.lineTo(x + 7, y); g.stroke()
-    }
-}, [10, 3])
-
-const scarfTex = () => canvasTex(128, 256, (g) => {
-  const cols = ['#c8473f', '#efe6d6', '#c8473f', '#2f3b5c']
-  for (let i = 0; i < 16; i++) { g.fillStyle = cols[i % 4]; g.fillRect(0, i * 16, 128, 16) }
-  for (let x = 0; x < 128; x += 6)
-    for (let y = 0; y < 256; y += 5) {
-      g.strokeStyle = 'rgba(0,0,0,0.14)'; g.lineWidth = 1
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + 3, y + 4); g.lineTo(x + 6, y); g.stroke()
-    }
-}, [1, 1])
-
-function toon(ramp: THREE.Texture, opts: THREE.MeshToonMaterialParameters) {
-  const m = new THREE.MeshToonMaterial({ gradientMap: ramp, ...opts })
-  return m
-}
-
-/** a back-faced hull, the same anime outline the rest of her has */
-function outline(mesh: THREE.Mesh, w = 0.004, tint = '#2a2a33') {
-  const m = new THREE.MeshBasicMaterial({ color: tint, side: THREE.BackSide })
-  m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `transformed += normalize(normal) * ${w.toFixed(4)};\n#include <project_vertex>`)
-  }
-  m.customProgramCacheKey = () => 'acc-outline-' + w
-  const o = new THREE.Mesh(mesh.geometry, m)
-  o.castShadow = false
-  mesh.add(o)
-}
-
 export class Outfit {
-  summer = new THREE.Group()
-  winter = new THREE.Group()
-  private summerItems: THREE.Object3D[] = []
-  private winterItems: THREE.Object3D[] = []
   /** 0..1: the blouse turns into a quilted winter jacket (done in her clothing shader) */
   coatU = { value: 0 }
   blushU = { value: 0 }
-  private pop = { summer: 0, winter: 0, sv: 0, wv: 0 }
   private puffs: { s: THREE.Sprite; t: number; life: number; v: THREE.Vector3 }[] = []
   private puffTex: THREE.Texture
   private mouth = new THREE.Object3D()
   private cheeks: THREE.Mesh[] = []
-  /** the inside of each hat as an ellipsoid (local units), so the hair under it can be pressed in */
-  hatShape = { summer: { rh: 0.13, rv: 0.11 }, winter: { rh: 0.13, rv: 0.15 } }
+
+  private fit: BodyFit
+  cur?: LookSet
+  private old?: LookSet
+  private curK = 0; private curV = 0; private oldK = 0
+  private ramp: THREE.Texture
+  private lit: Lit
 
   constructor(
     private scene: THREE.Scene,
@@ -93,99 +41,15 @@ export class Outfit {
     private face: THREE.SkinnedMesh | undefined,
     ramp: THREE.Texture,
     lit: Lit,
+    private costume?: THREE.SkinnedMesh,
+    private hair: THREE.SkinnedMesh[] = [],
   ) {
-    const head = bones.head, neck = bones.neck
+    this.ramp = ramp; this.lit = lit
+    const head = bones.head
     // where her face is: cheeks and mouth from the face mesh itself
     const fp = this.facePoints()
-    const C = fp.center
 
-    /* ---- summer: straw sun hat ---- */
-    {
-      const straw = toon(ramp, { map: strawTex(), color: '#ffffff' })
-      lit(straw, 'Hat')
-      straw.side = THREE.DoubleSide
-      const CR = 0.118, CH = 0.098 // crown radius and height: just over her head with the hair pressed in
-      const crown = new THREE.Mesh(new THREE.LatheGeometry([
-        new THREE.Vector2(CR, 0), new THREE.Vector2(CR * 0.988, CH * 0.25), new THREE.Vector2(CR * 0.93, CH * 0.57), new THREE.Vector2(CR * 0.8, CH * 0.81),
-        new THREE.Vector2(CR * 0.54, CH * 0.96), new THREE.Vector2(0.0, CH),
-      ], 48), straw)
-      this.hatShape.summer = { rh: CR, rv: CH }
-      const brimPts: THREE.Vector2[] = []
-      for (let i = 0; i <= 8; i++) { const r = CR - 0.002 + (i / 8) * 0.072; brimPts.push(new THREE.Vector2(r, -Math.pow(i / 8, 1.6) * 0.022)) }
-      const brim = new THREE.Mesh(new THREE.LatheGeometry(brimPts, 64), straw)
-      const ribbonM = toon(ramp, { color: '#36477a' })
-      lit(ribbonM, 'Ribbon')
-      const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(CR + 0.0015, CR + 0.0015, 0.026, 48, 1, true), ribbonM)
-      ribbon.position.y = 0.015
-      // a bow at the side
-      const bow = new THREE.Group()
-      for (const sd of [-1, 1]) {
-        const loop = new THREE.Mesh(new THREE.SphereGeometry(0.017, 12, 8), ribbonM)
-        loop.scale.set(1.5, 0.8, 0.5); loop.position.set(sd * 0.02, 0, 0); bow.add(loop)
-        const tail = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.045, 0.004), ribbonM)
-        tail.position.set(sd * 0.01, -0.027, 0); tail.rotation.z = sd * 0.35; bow.add(tail)
-      }
-      bow.position.set(CR + 0.002, 0.016, -0.02); bow.rotation.y = Math.PI / 2
-      for (const m of [crown, brim]) { m.castShadow = true; outline(m, 0.003) }
-      const hat = new THREE.Group()
-      hat.add(crown, brim, ribbon, bow)
-      hat.position.set(C.x, fp.top - 0.048, C.z - 0.012)
-      hat.rotation.set(-0.13, 0, 0.05)
-      this.summer.add(hat)
-    }
-
-    /* ---- winter: beanie, scarf ---- */
-    {
-      const knit = toon(ramp, { map: knitTex('#8c2f3d', 'rgba(60,10,20,0.55)') })
-      lit(knit, 'Beanie')
-      const BR = 0.115
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(BR, 48, 24, 0, Math.PI * 2, 0, 1.7), knit)
-      cap.scale.set(1.03, 1.2, 1.07)
-      this.hatShape.winter = { rh: BR * 1.03, rv: BR * 1.2 }
-      const cuffM = toon(ramp, { map: knitTex('#efe7da', 'rgba(150,130,110,0.5)') })
-      lit(cuffM, 'Beanie')
-      const cuff = new THREE.Mesh(new THREE.TorusGeometry(BR * Math.sin(1.7) * 1.045, 0.0105, 12, 64), cuffM)
-      cuff.rotation.x = Math.PI / 2
-      cuff.position.y = BR * Math.cos(1.7) * 1.2 + 0.005
-      const pom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.024, 3), cuffM)
-      pom.position.y = BR * 1.2 + 0.013
-      for (const m of [cap, cuff, pom]) { m.castShadow = true; outline(m, 0.003) }
-      const beanie = new THREE.Group()
-      beanie.add(cap, cuff, pom)
-      beanie.position.set(C.x, fp.top - 0.072, C.z - 0.012)
-      beanie.rotation.set(-0.3, 0, -0.04)
-            this.winter.add(beanie)
-
-      const sm = toon(ramp, { map: scarfTex() })
-      lit(sm, 'Scarf')
-      const np = neck ? neck.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 1.2, 0.08)
-      const ring: THREE.Vector3[] = []
-      for (let i = 0; i < 24; i++) {
-        const a = (i / 24) * Math.PI * 2
-        ring.push(new THREE.Vector3(Math.sin(a) * 0.098, -Math.max(0, Math.cos(a)) * 0.04 - 0.01, Math.cos(a) * 0.1))
-      }
-      const loop = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ring, true), 64, 0.034, 12, true), sm)
-      const tailPath = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.05, -0.04, 0.1), new THREE.Vector3(-0.065, -0.11, 0.13), new THREE.Vector3(-0.075, -0.21, 0.14),
-      ])
-      const tail = new THREE.Mesh(new THREE.TubeGeometry(tailPath, 16, 0.026, 10, false), sm)
-      tail.scale.set(1, 1, 0.55)
-      tail.position.z = 0.04
-      for (const m of [loop, tail]) { m.castShadow = true; outline(m, 0.0025) }
-      const scarf = new THREE.Group()
-      scarf.add(loop, tail)
-      scarf.position.copy(np).add(new THREE.Vector3(0.004, -0.02, -0.006))
-      this.winter.add(scarf)
-      this.scene.add(this.winter)
-      if (neck) neck.attach(scarf)
-      if (head) head.attach(beanie)
-      this.winterItems.push(beanie, scarf)
-    }
-    this.scene.add(this.summer)
-    const hat = this.summer.children[0]
-    if (head) head.attach(hat)
-    this.summerItems.push(hat)
-    for (const o of [...this.summerItems, ...this.winterItems]) { o.userData.base = o.scale.clone(); o.visible = false }
+    this.fit = this.measure(fp)
 
     /* ---- cheeks: a soft rosy blush that comes with the cold, the heat, and shyness ---- */
     {
@@ -280,33 +144,137 @@ export class Outfit {
     this.puffs.push({ s, t: 0, life: 1.6 + strength * 0.6, v: new THREE.Vector3((Math.random() - 0.5) * 0.04, 0.05, 0.16 * strength) })
   }
 
-  /** which hat is on, where (world centre and up), how big, and how far it has popped on */
+  /** measure her once: hair shell, eyes, ears, collar, the front of the blouse */
+  private measure(fp: { center: THREE.Vector3; top: number }): BodyFit {
+    const C = fp.center
+    const pts: THREE.Vector3[] = []
+    const f = this.face
+    if (f) {
+      const pos = f.geometry.getAttribute('position'); const v = new THREE.Vector3()
+      for (let i = 0; i < pos.count; i++) { f.getVertexPosition(i, v); v.applyMatrix4(f.matrixWorld); pts.push(v.clone()) }
+    }
+    let minY = Infinity
+    for (const p of pts) minY = Math.min(minY, p.y)
+    const h = fp.top - (isFinite(minY) ? minY : fp.top - 0.22)
+    const eyeY = fp.top - h * 0.53
+    // front of the eyes: the front-most point a little to the side of the centre line at eye level
+    let eyeZ = C.z + 0.09
+    for (const p of pts) if (Math.abs(p.y - eyeY) < 0.008 && Math.abs(p.x - C.x) > 0.028 && Math.abs(p.x - C.x) < 0.06) eyeZ = Math.max(eyeZ, p.z)
+    // bridge of the nose sits further forward: keep the glasses clear of it
+    for (const p of pts) if (Math.abs(p.y - eyeY) < 0.01 && Math.abs(p.x - C.x) < 0.012) eyeZ = Math.max(eyeZ, p.z - 0.006)
+    let earX = 0.095
+    for (const p of pts) if (Math.abs(p.y - (eyeY - 0.02)) < 0.01) earX = Math.max(earX, Math.abs(p.x - C.x))
+    // the collar and the chest from the blouse itself
+    const cpts: THREE.Vector3[] = []
+    const c = this.costume
+    if (c) {
+      c.updateMatrixWorld(true)
+      const pos = c.geometry.getAttribute('position'); const v = new THREE.Vector3()
+      for (let i = 0; i < pos.count; i += 2) { c.getVertexPosition(i, v); v.applyMatrix4(c.matrixWorld); if (v.y > 0.95 && v.y < 1.3) cpts.push(v.clone()) }
+    }
+    const collarY = Math.min(eyeY - 0.118, fp.top - 0.235)
+    // the collar only: keep clear of the shoulders out to the side
+    const sec = cpts.filter((p) => Math.abs(p.y - collarY) < 0.01 && Math.abs(p.x - C.x) < 0.115)
+    const box = new THREE.Box3(); for (const p of sec) box.expandByPoint(p)
+    const collarC = sec.length ? new THREE.Vector3(C.x, collarY, (box.min.z + box.max.z) / 2) : new THREE.Vector3(C.x, collarY, C.z)
+    // outer radius of the collar all the way round (36 directions, smoothed), for scarves and necklaces
+    const NB = 36
+    const prof = new Array(NB).fill(0)
+    for (const p of sec) {
+      const a = Math.atan2(p.x - collarC.x, p.z - collarC.z)
+      const k = ((Math.round((a / (Math.PI * 2)) * NB) % NB) + NB) % NB
+      prof[k] = Math.max(prof[k], Math.hypot(p.x - collarC.x, p.z - collarC.z))
+    }
+    for (let i = 0; i < NB; i++) if (!prof[i]) prof[i] = Math.max(prof[(i + NB - 1) % NB], prof[(i + 1) % NB], 0.09)
+    const sm = prof.map((_, i) => (prof[(i + NB - 1) % NB] + prof[i] * 2 + prof[(i + 1) % NB]) / 4)
+    const collarAt = (a: number) => {
+      const f = ((a / (Math.PI * 2)) * NB % NB + NB) % NB
+      const i = Math.floor(f), j = (i + 1) % NB, u = f - i
+      return sm[i] * (1 - u) + sm[j] * u
+    }
+    const collarR = new THREE.Vector2(collarAt(Math.PI / 2), collarAt(0))
+    const chestZ = (y: number) => {
+      let z = collarC.z + collarR.y
+      let found = false
+      for (const p of cpts) if (Math.abs(p.y - y) < 0.01 && Math.abs(p.x - C.x) < 0.025) { z = found ? Math.max(z, p.z) : p.z; found = true }
+      return z
+    }
+    // the outside of the hair round the top of her head, so bands and flowers sit on it, not in it
+    const shellC = new THREE.Vector3(C.x, fp.top - 0.072, C.z)
+    const AZ = 24, EL = 8
+    const bins: number[][] = Array.from({ length: AZ * EL }, () => [])
+    for (const hm of this.hair) {
+      hm.updateMatrixWorld(true)
+      const pos = hm.geometry.getAttribute('position'); const v = new THREE.Vector3()
+      for (let i = 0; i < pos.count; i += 2) {
+        hm.getVertexPosition(i, v); v.applyMatrix4(hm.matrixWorld).sub(shellC)
+        const r = v.length()
+        if (r > 0.26 || r < 0.02) continue
+        const el = Math.asin(v.y / r)
+        if (el < -0.35) continue
+        const az = Math.atan2(v.x, v.z)
+        const a = ((Math.floor(((az + Math.PI) / (Math.PI * 2)) * AZ) % AZ) + AZ) % AZ
+        const e = Math.min(EL - 1, Math.floor(((el + 0.35) / (Math.PI / 2 + 0.35)) * EL))
+        bins[e * AZ + a].push(r)
+      }
+    }
+    // 97th percentile per direction: the outer surface, not the odd stray strand
+    const hr = bins.map((b) => { if (!b.length) return 0; b.sort((x, y) => x - y); return b[Math.floor(b.length * 0.97)] })
+    for (let pass = 0; pass < 3; pass++)
+      for (let e = 0; e < EL; e++) for (let a = 0; a < AZ; a++) {
+        const k = e * AZ + a
+        if (!hr[k]) hr[k] = Math.max(hr[e * AZ + (a + 1) % AZ], hr[e * AZ + (a + AZ - 1) % AZ], e > 0 ? hr[k - AZ] : 0, e < EL - 1 ? hr[k + AZ] : 0)
+      }
+    const hairR = (d: THREE.Vector3) => {
+      const n = d.clone().normalize()
+      const el = Math.asin(THREE.MathUtils.clamp(n.y, -1, 1)), az = Math.atan2(n.x, n.z)
+      const fa = ((az + Math.PI) / (Math.PI * 2)) * AZ - 0.5, fe = THREE.MathUtils.clamp(((el + 0.35) / (Math.PI / 2 + 0.35)) * EL - 0.5, 0, EL - 1)
+      const a0 = Math.floor(fa), e0 = Math.floor(fe), ua = fa - a0, ue = fe - e0
+      const g = (a: number, e: number) => hr[Math.min(EL - 1, e) * AZ + (((a % AZ) + AZ) % AZ)] || 0.12
+      return (g(a0, e0) * (1 - ua) + g(a0 + 1, e0) * ua) * (1 - ue) + (g(a0, e0 + 1) * (1 - ua) + g(a0 + 1, e0 + 1) * ua) * ue
+    }
+    return {
+      shellC, rh: 0.122, rv: 0.14, hairR, collarAt,
+      eyeY, eyeZ, eyeX: 0.036,
+      earY: eyeY - 0.025, earX: earX + 0.004, earZ: C.z - 0.005,
+      collarC, collarR, chestZ, cx: C.x,
+    }
+  }
+
+  /** dress her in a look; the old pieces pop off as the new ones pop on */
+  wear(look: Look) {
+    if (this.cur?.look.id === look.id) return
+    if (this.old) this.old.dispose()
+    this.old = this.cur; this.oldK = this.curK
+    this.cur = new LookSet(look, this.fit, this.ramp, this.lit, this.bones, this.scene)
+    this.cur.setScale(0.0001)
+    this.curK = 0; this.curV = 0
+  }
+  get look() { return this.cur?.look ?? LOOKS[0] }
+
+  /** where the hat is (world centre and up), how big inside, how far it has popped on */
   hatFit(c: THREE.Vector3, up: THREE.Vector3) {
-    const p = this.pop
-    const w = p.winter >= p.summer
-    const k = THREE.MathUtils.clamp(w ? p.winter : p.summer, 0, 1)
-    const o = (w ? this.winterItems[0] : this.summerItems[0])
-    if (!o || k < 0.02) return null
+    const set = this.cur
+    if (!set || !set.fit || !set.headItem || this.curK < 0.02) return null
+    const o = set.headItem
     o.getWorldPosition(c)
     up.set(0, 1, 0).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()))
     const ws = o.getWorldScale(new THREE.Vector3()).x
-    const sh = w ? this.hatShape.winter : this.hatShape.summer
-    return { rh: sh.rh * ws, rv: sh.rv * ws, k }
+    return { rh: set.fit.rh * ws, rv: set.fit.rv * ws, a0: set.fit.a0 * ws, k: THREE.MathUtils.clamp(this.curK, 0, 1) }
   }
 
-  update(dt: number, heat: number, cold: number, blush: number) {
-    // pieces pop on and off with a small overshoot
-    const p = this.pop
-    const tgS = heat > 0.5 ? 1 : 0, tgW = cold > 0.5 ? 1 : 0
-    const spring = (x: number, v: number, tg: number) => { const a = (tg - x) * 160 - v * 16; v += a * dt; x += v * dt; return [x, v] }
-    ;[p.summer, p.sv] = spring(p.summer, p.sv, tgS)
-    ;[p.winter, p.wv] = spring(p.winter, p.wv, tgW)
-    const show = (items: THREE.Object3D[], k: number) => {
-      for (const o of items) { o.visible = k > 0.02; o.scale.copy(o.userData.base as THREE.Vector3).multiplyScalar(Math.max(0.0001, k)) }
+  update(dt: number, heat: number, cold: number, blush: number, wind?: THREE.Vector3, gust = 0, t = 0) {
+    void heat
+    // new pieces pop on with a little overshoot; old ones shrink away
+    const a = (1 - this.curK) * 160 - this.curV * 16
+    this.curV += a * dt; this.curK += this.curV * dt
+    this.cur?.setScale(this.curK)
+    if (this.old) {
+      this.oldK -= dt * 5
+      if (this.oldK <= 0) { this.old.dispose(); this.old = undefined } else this.old.setScale(this.oldK)
     }
-    show(this.summerItems, p.summer)
-    show(this.winterItems, p.winter)
-    this.coatU.value = THREE.MathUtils.clamp(p.winter, 0, 1)
+    if (wind) { this.cur?.update(dt, wind, gust, t); this.old?.update(dt, wind, gust, t) }
+    this.coatU.value = THREE.MathUtils.clamp(cold, 0, 1)
     ;(this.cheeks[0]?.material as THREE.MeshBasicMaterial | undefined)?.setValues({ opacity: Math.min(1, blush) * 0.85 })
     for (let i = this.puffs.length - 1; i >= 0; i--) {
       const q = this.puffs[i]

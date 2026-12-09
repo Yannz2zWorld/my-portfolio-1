@@ -4,10 +4,11 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { buildNight, intro, isMobile } from './outdoors'
 import { buildInterior } from './interior'
 import { buildHomeExterior } from './house'
-import { buildWindFx, stepWind, windS, windBase } from './wind'
+import { buildWindFx, stepWind, windS, windBase, windDir } from './wind'
 import { atmos, setMood, stepAtmos, snapAtmos, flashBegan, auto, startMood, autoStep, type Mood } from './atmos'
 import { buildSnow, snowify } from './snow'
 import { Outfit } from './outfit'
+import { LOOKS, lookFor, type Look } from './wardrobe'
 import { buildStreetReflection, FAR_LAYER, FOREST_LAYER } from './reflect'
 import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill, wetU } from './rain'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -109,8 +110,9 @@ export class RoomStage {
   private envAt = [0.05]
   private snowReady = false
   private outfit?: Outfit
-  private hatU = { uHatC: { value: new THREE.Vector3() }, uHatUp: { value: new THREE.Vector3(0, 1, 0) }, uHatR: { value: new THREE.Vector2(0.13, 0.12) }, uHatK: { value: 0 } }
+  private hatU = { uHatC: { value: new THREE.Vector3() }, uHatUp: { value: new THREE.Vector3(0, 1, 0) }, uHatR: { value: new THREE.Vector2(0.13, 0.12) }, uHatK: { value: 0 }, uHatA0: { value: 0 }, uHatFwd: { value: new THREE.Vector3(0, 0, 1) } }
   private hairMesh?: THREE.Object3D
+  private hairMeshes: THREE.SkinnedMesh[] = []
   private refl?: ReturnType<typeof buildStreetReflection>
   private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); private tmpC = new THREE.Vector3(); private tmpM = new THREE.Matrix4()
   costume?: THREE.SkinnedMesh
@@ -142,8 +144,26 @@ export class RoomStage {
     this.st.nextBlink = t + 0.3
     this.st.nextGesture = Math.max(this.st.nextGesture, t + 2.6)
     this.st.cute = null
+    if (this.lookAuto && this.outfit) this.applyLook(lookFor(m, this.outfit.look.id))
   }
   get mood() { return atmos.mood }
+
+  /** wardrobe: wear look `id`, or null to let the weather choose */
+  setLook(id: number | null) {
+    if (id === null) { this.lookAuto = true; if (this.outfit) this.applyLook(lookFor(atmos.mood, this.outfit.look.id)); return }
+    this.lookAuto = false
+    if (LOOKS[id]) this.applyLook(LOOKS[id])
+  }
+  get lookId() { return this.outfit?.look.id ?? -1 }
+  get lookIsAuto() { return this.lookAuto }
+  onLook?: (id: number) => void
+  private applyLook(l: Look) {
+    this.outfit?.wear(l)
+    const u = this.lookU
+    u.uTopCol.value.set(l.top); u.uTopAcc.value.set(l.topAcc); u.uTopPat.value = l.topPat
+    u.uSkirtCol.value.set(l.skirt); u.uSkirtAcc.value.set(l.skirtAcc); u.uSkirtPat.value = l.skirtPat
+    this.onLook?.(l.id)
+  }
   snapMood() { snapAtmos(); this.envAt = [this.time.value] }
 
   setMove(x: number, y: number, z: number) {
@@ -184,6 +204,13 @@ export class RoomStage {
   private disposed = false
   private time = { value: 0 }
   private windU = { value: new THREE.Vector3() }
+  private rootInv = new THREE.Quaternion()
+  /** the look: her top and skirt colours and patterns, read by the clothing shaders */
+  private lookU = {
+    uTopCol: { value: new THREE.Color('#f4ece6') }, uTopAcc: { value: new THREE.Color('#c9566a') }, uTopPat: { value: 0 },
+    uSkirtCol: { value: new THREE.Color('#2a2a2f') }, uSkirtAcc: { value: new THREE.Color('#9a9aa2') }, uSkirtPat: { value: 0 },
+  }
+  private lookAuto = true
   private pointer = new THREE.Vector2()
   private pointerS = new THREE.Vector2()
   private dolly = 0
@@ -583,9 +610,12 @@ export class RoomStage {
           } else {
             mat.transparent = false; mat.alphaTest = 0.5; mat.depthWrite = true
           }
-          if (name === 'Hair' || name === '头发') { this.windHair(mat); this.hairMesh = m }
+          if (name === 'Hair' || name === '头发') { this.windHair(mat); this.hairMesh = m; this.hairMeshes.push(m as THREE.SkinnedMesh) }
           if (name === '黑衣袖') { this.costume = m as THREE.SkinnedMesh; this.sleeveCut(mat) }
           if (name === 'Body') this.coatBody(mat)
+          if (name === '黑衣袖') this.lookCloth(mat, 0)
+          if (name === 'Skirt') this.lookCloth(mat, 1)
+          if (name === 'Body') this.lookCloth(mat, 2)
           if (name === 'Face') {
             this.face = m
             this.blinkIdx = m.morphTargetDictionary?.blink ?? -1
@@ -595,13 +625,18 @@ export class RoomStage {
           mat.needsUpdate = true
         })
         this.addOutlines(root)
-        this.outfit = new Outfit(this.scene, this.bones, this.face as THREE.SkinnedMesh | undefined, this.toonRamp, (m, n) => this.litChar(m, n))
+        this.outfit = new Outfit(this.scene, this.bones, this.face as THREE.SkinnedMesh | undefined, this.toonRamp, (m, n) => this.litChar(m, n), this.costume, this.hairMeshes)
         this.sleeveU.uCoat = this.outfit.coatU
+        {
+          const q = new URLSearchParams(location.search).get('look')
+          if (q !== null && LOOKS[+q]) { this.lookAuto = false; this.applyLook(LOOKS[+q]) } else this.applyLook(lookFor(atmos.mood))
+        }
         for (const b of Object.values(this.bones)) this.rest.set(b, b.quaternion.clone())
 
         // wind direction in the model's own (bind) space
         const inv = new THREE.Quaternion()
         root.getWorldQuaternion(inv).invert()
+        this.rootInv.copy(inv)
         this.windU.value.copy(WIND).applyQuaternion(inv)
 
         this.setupArms()
@@ -804,6 +839,74 @@ export class RoomStage {
     mat.customProgramCacheKey = () => prevKey() + '|coatbody'
   }
 
+  /** The look on her clothes: the blouse (white parts above the waist) and the skirt take the look's
+      colours and pattern, keeping all the shading and folds of the original texture. The pattern is
+      laid out in her rest pose, so stripes and checks stay put on the cloth while she moves.
+      The skirt and the hanging frills also move in the wind, lower edges most. */
+  private lookCloth(mat: THREE.Material, kind: 0 | 1 | 2) {
+    const prev = mat.onBeforeCompile.bind(mat)
+    const prevKey = mat.customProgramCacheKey.bind(mat)
+    mat.onBeforeCompile = (sh, r) => {
+      prev(sh, r)
+      Object.assign(sh.uniforms, this.lookU)
+      sh.uniforms.uTime = this.time
+      sh.uniforms.uWind = this.windU
+      sh.uniforms.uWindS = windS
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRest; varying float vWY; uniform float uTime; uniform vec3 uWind; uniform float uWindS;')
+        .replace('#include <skinning_vertex>', `#include <skinning_vertex>
+          #ifdef USE_SKINNING
+            vRest = (bindMatrix * vec4(position, 1.0)).xyz;
+          #else
+            vRest = position;
+          #endif
+          ${kind === 2 ? '' : `{
+            // cloth in the wind: the skirt and frills below the sill, hem most; travelling folds round the hem
+            vec3 p = transformed;
+            float wy = 1.0 - smoothstep(0.35, 0.9, p.y);
+            vec3 wd = normalize(uWind + vec3(1e-4));
+            vec3 sd = normalize(cross(wd, vec3(0., 1., 0.)) + 1e-4);
+            float ph = uTime * (2.6 + 1.4 * uWindS) + p.y * 9.0 + atan(p.z, p.x) * 3.0;
+            float amp = (0.004 + 0.02 * uWindS) * wy * wy;
+            transformed += wd * amp * (0.75 + 0.35 * sin(ph));
+            transformed += sd * amp * 0.45 * sin(ph * 1.3 + 1.0);
+          }`}
+          vWY = (modelMatrix * vec4(transformed, 1.0)).y;`)
+      const fn = /* glsl */ `
+        varying vec3 vRest; varying float vWY;
+        uniform vec3 uTopCol; uniform vec3 uTopAcc; uniform float uTopPat;
+        uniform vec3 uSkirtCol; uniform vec3 uSkirtAcc; uniform float uSkirtPat;
+        float lookPat(float pat, vec3 q, float wy) {
+          float m = 0.0;
+          if (pat < 0.5) m = 0.0;
+          else if (pat < 1.5) m = step(0.62, fract(q.y * 26.0));                                   // stripes
+          else if (pat < 2.5) m = (step(0.5, fract(q.y * 22.0)) + step(0.5, fract((q.x + q.z) * 22.0))) * 0.5; // gingham
+          else if (pat < 3.5) { vec2 c = fract(vec2((q.x + q.z) * 30.0, q.y * 30.0)) - 0.5; m = 1.0 - smoothstep(0.17, 0.22, length(c)); } // dots
+          else if (pat < 4.5) { float a = step(0.85, fract(q.y * 12.0)) + step(0.85, fract((q.x + q.z) * 12.0)); float b = step(0.94, fract(q.y * 12.0 + 0.5)) + step(0.94, fract((q.x + q.z) * 12.0 + 0.5)); m = clamp(a * 0.75 + b * 0.5, 0.0, 1.0); } // plaid
+          else m = step(1.165, wy) + step(wy, 0.9) * step(0.86, wy);                               // collar and hem trim
+          return clamp(m, 0.0, 1.0);
+        }`
+      const recolor = kind === 1 ? /* glsl */ `
+          float lumL = dot(diffuseColor.rgb, vec3(0.333));
+          float shadeL = clamp(lumL / 0.2, 0.35, 1.7);
+          vec3 lookC = mix(uSkirtCol, uSkirtAcc, lookPat(uSkirtPat, vRest, vWY) * 0.9) * shadeL;
+          float lookK = 1.0;` : /* glsl */ `
+          vec3 tc0 = diffuseColor.rgb;
+          float lumL = dot(tc0, vec3(0.333));
+          float satL = max(tc0.r, max(tc0.g, tc0.b)) - min(tc0.r, min(tc0.g, tc0.b));
+          float whiteL = (1.0 - smoothstep(0.06, 0.12, satL)) * smoothstep(0.42, 0.58, lumL);
+          float lookK = whiteL * smoothstep(0.855, 0.875, vWY);
+          vec3 lookC = mix(uTopCol, uTopAcc, lookPat(uTopPat, vRest, vWY) * 0.92) * clamp(lumL / 0.86, 0.45, 1.15);`
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\n' + fn)
+        .replace('#include <color_fragment>', `#include <color_fragment>\n{ ${recolor}\n diffuseColor.rgb = mix(diffuseColor.rgb, lookC, lookK); }`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n{ vec3 eo = totalEmissiveRadiance; float el = max(dot(eo, vec3(0.333)), 1e-4);
+            vec3 tcE = texture2D(map, vMapUv).rgb; vec4 dsave = diffuseColor; diffuseColor.rgb = tcE; ${recolor}
+            totalEmissiveRadiance = mix(eo, lookC * el / max(lumL, 0.05), lookK); diffuseColor = dsave; }`)
+    }
+    mat.customProgramCacheKey = () => prevKey() + '|look' + kind
+  }
+
   /** Hair: bend the strands away from the wind, more toward the tips. Done before skinning. */
   private windHair(mat: THREE.Material) {
     mat.onBeforeCompile = (sh) => {
@@ -812,7 +915,7 @@ export class RoomStage {
       sh.uniforms.uWindS = windS
       Object.assign(sh.uniforms, this.hatU)
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind; uniform float uWindS; uniform vec3 uHatC; uniform vec3 uHatUp; uniform vec2 uHatR; uniform float uHatK;')
+        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind; uniform float uWindS; uniform vec3 uHatC; uniform vec3 uHatUp; uniform vec2 uHatR; uniform float uHatK; uniform float uHatA0; uniform vec3 uHatFwd;')
         .replace(
           '#include <skinning_vertex>',
           /* glsl */ `#include <skinning_vertex>
@@ -832,19 +935,27 @@ export class RoomStage {
             float nearHead = (1. - smoothstep(0.13, 0.21, length(p.xz - vec2(0., -0.03)))) * smoothstep(1.13, 1.27, p.y);
             w *= 1. - 0.94 * nearHead;
             float gust = uWindS;
-            float flutter = sin(uTime * 3.1 + p.y * 11. + p.x * 7.) * 0.5 + sin(uTime * 5.3 + p.y * 23.) * 0.25;
-            vec3 side = normalize(cross(uWind, vec3(0., 1., 0.)) + 1e-4);
-            transformed += uWind * w * (0.04 + 0.2 * gust * (0.75 + 0.25 * sin(uTime * 1.3 + p.y * 4.)));
-            transformed += side * w * (0.02 + 0.045 * gust) * flutter;
-            transformed.y += w * 0.035 * gust * gust;
+            vec3 wd = normalize(uWind + vec3(1e-4));
+            vec3 side = normalize(cross(wd, vec3(0., 1., 0.)) + 1e-4);
+            // waves run down each lock from root to tip; locks move a little out of step with each other
+            float lock = dot(tu, vec2(37.0, 23.0));
+            float ph = uTime * (2.4 + 1.6 * gust) - p.y * 7.5 + sin(lock) * 2.0;
+            float wave = sin(ph) * 0.6 + sin(ph * 1.93 + 1.3) * 0.3 + sin(ph * 3.7 + lock) * 0.1;
+            float push = 0.035 + 0.19 * gust;
+            transformed += wd * w * push * (0.78 + 0.32 * wave);
+            transformed += side * w * (0.022 + 0.06 * gust) * wave;
+            transformed.y += w * (0.008 + 0.035 * gust * gust) * (0.55 + 0.45 * wave);
             // under a hat: hair inside the crown is pressed in so nothing pokes through it
             if (uHatK > 0.001) {
               vec3 d = transformed - uHatC;
               float a = dot(d, uHatUp);
               vec3 rad = d - a * uHatUp;
               float e = length(vec2(length(rad) / uHatR.x, max(a, 0.0) / uHatR.y));
-              float region = smoothstep(-0.07, -0.01, a) * (1.0 - smoothstep(2.6, 3.4, e));
-              float ne = e > 0.86 ? 0.86 + (e - 0.86) * 0.1 : e;
+              float region = smoothstep(uHatA0 - 0.01, uHatA0 + 0.014, a) * (1.0 - smoothstep(2.6, 3.4, e)) * (1.0 - facePiece); // only above the hat line
+              // the fringe roots over the forehead stay where they are, so the fringe still falls from under the hat
+              float frontness = dot(normalize(rad + vec3(1e-5)), uHatFwd);
+              region *= 1.0 - smoothstep(0.35, 0.75, frontness) * (1.0 - smoothstep(uHatA0 + 0.035, uHatA0 + 0.07, a));
+              float ne = e > 0.94 ? 0.94 + 0.045 * (1.0 - exp(-(e - 0.94) / 0.045)) : e;
               float sc = e > 1e-4 ? ne / e : 1.0;
               vec3 dn = rad * sc + uHatUp * (a > 0.0 ? a * sc : a);
               transformed = mix(transformed, uHatC + dn, region * uHatK);
@@ -1076,7 +1187,7 @@ export class RoomStage {
     lid = Math.max(lid, lidBase)
     this.blinkU.value = lid
     if (this.face && this.blinkIdx >= 0) this.face.morphTargetInfluences![this.blinkIdx] = lid
-    this.outfit?.update(dt, L.heat, L.cold, blush)
+    this.outfit?.update(dt, L.heat, L.cold, blush, windDir.value, Math.max(0, windS.value - 0.3), t)
     // tell the hair where the hat is, in the hair's own space (after skinning)
     {
       const fit = this.outfit && this.hairMesh ? this.outfit.hatFit(this.tmpA, this.tmpB) : null
@@ -1089,6 +1200,10 @@ export class RoomStage {
         const si = 1 / Math.max(1e-4, Math.abs(s.y))
         hu.uHatR.value.set(fit.rh * si, fit.rv * si)
         hu.uHatK.value = fit.k
+        hu.uHatA0.value = fit.a0 * si
+        // the hat's front, in the hair's space
+        this.tmpC.set(0, 0, 1).applyQuaternion(this.outfit!.cur!.headItem!.getWorldQuaternion(new THREE.Quaternion())).add(this.tmpA).applyMatrix4(inv).sub(hu.uHatC.value)
+        hu.uHatFwd.value.copy(this.tmpC).addScaledVector(hu.uHatUp.value, -this.tmpC.dot(hu.uHatUp.value)).normalize()
       } else hu.uHatK.value = 0
     }
 
@@ -1437,6 +1552,8 @@ export class RoomStage {
     windBase.value = L.wind
     stepWeather(t, dt)
     stepWind(t)
+    // the wind turns: her hair and clothes get it in their own space
+    this.windU.value.copy(windDir.value).applyQuaternion(this.rootInv)
     // sky changed: rebuild the reflections of it (a few times while it eases over)
     if (this.envAt.length && t >= this.envAt[0]) {
       this.envAt.shift()

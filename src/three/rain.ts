@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { windS } from './wind'
+import { windS, windDir } from './wind'
 import { FAR_LAYER } from './reflect'
 
 /*
@@ -66,9 +66,9 @@ export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: b
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       fog: false,
-      uniforms: { uTime: time, uRain, uLamps: { value: lamps }, uWindS: windS },
+      uniforms: { uTime: time, uRain, uLamps: { value: lamps }, uWindS: windS, uWindDir: windDir },
       vertexShader: /* glsl */ `
-        attribute vec4 aDrop; uniform float uTime; uniform float uRain; uniform vec3 uLamps[4]; uniform float uWindS;
+        attribute vec4 aDrop; uniform float uTime; uniform float uRain; uniform vec3 uLamps[4]; uniform float uWindS; uniform vec3 uWindDir;
         varying vec2 vUv; varying float vA; varying vec3 vCol;
         void main(){
           vUv = uv;
@@ -76,7 +76,7 @@ export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: b
           float speed = 8.5 + aDrop.z * 3.5;
           float fall = mod(uTime * speed + aDrop.w * 211.0, H);
           float slant = 0.08 + 0.17 * uWindS;
-          vec3 vel = normalize(vec3(-slant, -1.0, 0.05));                     // wind from the right
+          vec3 vel = normalize(vec3(uWindDir.x * slant, -1.0, uWindDir.z * slant)); // slanted by the wind, whichever way it blows
           // where this drop would land
           vec3 base = vec3(aDrop.x, 0.0, aDrop.y);
           float floorY = 0.0;
@@ -85,7 +85,7 @@ export function buildRain(scene: THREE.Scene, time: { value: number }, mobile: b
           // head of the streak, moving down along vel from the top of the column
           float y = floorY + H - fall;
           vec3 head = vec3(base.x, y, base.z);
-          head.x += (y - floorY) * slant;  head.z -= (y - floorY) * 0.05;     // slant arrives at its landing point
+          head.x -= (y - floorY) * slant * uWindDir.x;  head.z -= (y - floorY) * slant * uWindDir.z;     // slant arrives at its landing point
           float len = 0.42 + aDrop.z * 0.35;
           // tail must not cross below the landing height
           float above = max(y - floorY, 0.0);

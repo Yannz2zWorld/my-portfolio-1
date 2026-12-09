@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RoomStage, type CamMode } from '../three/Room'
+import { LOOKS } from '../three/wardrobe'
 import { site, sections } from '../site'
 import { go, gsap, ScrollTrigger, reduced } from '../ui'
 
@@ -11,6 +12,14 @@ export function Hero() {
   const [lost, setLost] = useState(false)
   const [mode, setModeState] = useState<CamMode>('window')
   const stageRef = useRef<RoomStage | null>(null)
+  const [lookId, setLookId] = useState(-1)
+  const [lookAuto, setLookAuto] = useState(true)
+  const [closet, setCloset] = useState(false)
+  const pickLook = (id: number | null) => {
+    stageRef.current?.setLook(id)
+    setLookAuto(id === null)
+    if (id !== null) setLookId(id)
+  }
   const setMode = (m: CamMode) => {
     setModeState(m)
     stageRef.current?.setMode(m)
@@ -29,6 +38,7 @@ export function Hero() {
     }
     ;(window as unknown as { __stage: RoomStage }).__stage = stage
     stageRef.current = stage
+    stage.onLook = (id) => setLookId(id)
     stage.start()
 
     const onResize = () => stage.resize()
@@ -130,6 +140,48 @@ export function Hero() {
                 className={`min-h-[36px] rounded-full px-3.5 font-medium transition-colors ${mode === m ? 'bg-paper text-ink-950' : 'text-paper/80 hover:text-paper'}`}
               >
                 {label}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => setCloset((v) => !v)}
+            aria-expanded={closet}
+            className="min-h-[40px] rounded-full bg-black/55 px-4 text-[13px] font-medium text-paper backdrop-blur-md transition-colors hover:bg-black/70"
+          >
+            Lemari{lookId >= 0 ? ` · ${String(lookId + 1).padStart(3, '0')}` : ''}
+          </button>
+        </div>
+      )}
+
+      {ready && !lost && closet && (
+        <div className="absolute inset-x-[max(12px,3vw)] bottom-[max(12px,env(safe-area-inset-bottom))] top-[132px] z-30 flex flex-col overflow-hidden rounded-2xl bg-black/80 text-paper backdrop-blur-xl md:inset-x-auto md:right-[max(16px,4vw)] md:top-24 md:w-[380px]">
+          <div className="flex items-center justify-between px-4 pb-2 pt-3">
+            <p className="text-[13px] font-medium">Lemari · {LOOKS.length} gaya</p>
+            <button onClick={() => setCloset(false)} className="min-h-[36px] rounded-full px-3 text-[13px] text-paper/70 hover:text-paper">Tutup</button>
+          </div>
+          <div className="no-scrollbar grid flex-1 grid-cols-2 gap-1.5 overflow-y-auto px-3 pb-3">
+            <button
+              onClick={() => pickLook(null)}
+              className={`col-span-2 min-h-[44px] rounded-xl px-3 text-left text-[13px] transition-colors ${lookAuto ? 'bg-paper text-ink-950' : 'bg-white/5 hover:bg-white/10'}`}
+            >
+              Otomatis, ikut cuaca dan musim
+            </button>
+            {LOOKS.map((l) => (
+              <button
+                key={l.id}
+                onClick={() => pickLook(l.id)}
+                aria-pressed={!lookAuto && lookId === l.id}
+                className={`flex min-h-[52px] items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${!lookAuto && lookId === l.id ? 'bg-paper text-ink-950' : 'bg-white/5 hover:bg-white/10'}`}
+              >
+                <span className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full border border-white/15">
+                  <span className="absolute inset-x-0 top-0 h-1/2" style={{ background: l.top }} />
+                  <span className="absolute inset-x-0 bottom-0 h-1/2" style={{ background: l.skirt }} />
+                  <span className="absolute right-0 top-0 h-3 w-3 rounded-full border border-black/20" style={{ background: l.head === 'none' ? l.neckCol : l.headCol }} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-[12px] font-medium">{l.name}</span>
+                  <span className="block text-[11px] opacity-60">{String(l.id + 1).padStart(3, '0')}</span>
+                </span>
               </button>
             ))}
           </div>
