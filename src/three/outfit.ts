@@ -241,6 +241,15 @@ export class Outfit {
     }
   }
 
+  /** build a look's pieces without wearing them (tiny, for compiling their shaders) */
+  preview(look: Look) {
+    const set = new LookSet(look, this.fit, this.ramp, this.lit, this.bones, this.scene)
+    set.setScale(0.001)
+    set.group.traverse((o) => { o.visible = true })
+    for (const o of set.rootsListPublic) { o.visible = true; o.traverse((c) => { c.visible = true }) }
+    return set
+  }
+
   /** dress her in a look; the old pieces pop off as the new ones pop on */
   wear(look: Look) {
     if (this.cur?.look.id === look.id) return
@@ -261,6 +270,16 @@ export class Outfit {
     up.set(0, 1, 0).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()))
     const ws = o.getWorldScale(new THREE.Vector3()).x
     return { rh: set.fit.rh * ws, rv: set.fit.rv * ws, a0: set.fit.a0 * ws, k: THREE.MathUtils.clamp(this.curK, 0, 1) }
+  }
+
+  /** the scarf ring (world centre, radii out to its outer edge), so hair can be lifted over it */
+  scarfFit(c: THREE.Vector3) {
+    const set = this.cur
+    if (!set || set.look.neck !== 'scarf' || !set.neckItem || this.curK < 0.02) return null
+    set.neckItem.getWorldPosition(c)
+    const F = this.fit
+    const side = Math.max(F.collarAt(Math.PI / 2), F.collarAt(-Math.PI / 2))
+    return { rx: side + 0.055, rz: F.collarAt(0) * 0.5 + F.collarAt(Math.PI) * 0.5 + 0.055, k: THREE.MathUtils.clamp(this.curK, 0, 1) }
   }
 
   update(dt: number, heat: number, cold: number, blush: number, wind?: THREE.Vector3, gust = 0, t = 0) {

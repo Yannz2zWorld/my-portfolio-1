@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
-import { buildNight, intro, isMobile } from './outdoors'
+import { buildNight, intro, isMobile, worldReady } from './outdoors'
 import { buildInterior } from './interior'
 import { buildHomeExterior } from './house'
 import { buildWindFx, stepWind, windS, windBase, windDir } from './wind'
@@ -10,6 +10,7 @@ import { buildSnow, snowify } from './snow'
 import { Outfit } from './outfit'
 import { LOOKS, lookFor, type Look } from './wardrobe'
 import { buildStreetReflection, FAR_LAYER, FOREST_LAYER } from './reflect'
+const ROOM_LAYER = 3
 import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill, wetU } from './rain'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
@@ -98,7 +99,7 @@ export class RoomStage {
   private controls!: OrbitControls
   mode: CamMode = 'window'
   private lastCamZ = 3
-  private interior?: { update: () => void }
+  private interior?: { group: THREE.Group; update: () => void }
   private clockTick = 0
   private moonLight!: THREE.DirectionalLight
   private hemi!: THREE.HemisphereLight
@@ -110,11 +111,11 @@ export class RoomStage {
   private envAt = [0.05]
   private snowReady = false
   private outfit?: Outfit
-  private hatU = { uHatC: { value: new THREE.Vector3() }, uHatUp: { value: new THREE.Vector3(0, 1, 0) }, uHatR: { value: new THREE.Vector2(0.13, 0.12) }, uHatK: { value: 0 }, uHatA0: { value: 0 }, uHatFwd: { value: new THREE.Vector3(0, 0, 1) } }
+  private hatU = { uHatC: { value: new THREE.Vector3() }, uHatUp: { value: new THREE.Vector3(0, 1, 0) }, uHatR: { value: new THREE.Vector2(0.13, 0.12) }, uHatK: { value: 0 }, uHatA0: { value: 0 }, uHatFwd: { value: new THREE.Vector3(0, 0, 1) }, uScarfC: { value: new THREE.Vector3() }, uScarfR: { value: new THREE.Vector2(0.15, 0.13) }, uScarfK: { value: 0 } }
   private hairMesh?: THREE.Object3D
   private hairMeshes: THREE.SkinnedMesh[] = []
   private refl?: ReturnType<typeof buildStreetReflection>
-  private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); private tmpC = new THREE.Vector3(); private tmpM = new THREE.Matrix4()
+  private tmpQ = new THREE.Quaternion(); private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); private tmpC = new THREE.Vector3(); private tmpM = new THREE.Matrix4()
   costume?: THREE.SkinnedMesh
   private snowAt = -9
   private wasRaining = false
@@ -138,7 +139,7 @@ export class RoomStage {
     if (m === 'rain' || m === 'storm') { weather.target = 1; weather.next = 1e9 }
     else if (m === 'night') { weather.target = 0; weather.next = t + 25 }
     else { weather.target = 0; weather.next = 1e9 }
-    this.envAt = [t + 0.05, t + 1.6, t + 4.5]
+    this.envAt = [t + 0.8, t + 4.5] // reflections of the sky: rebuilt twice while it changes, not every frame
     // she reacts to the change: a look up at the sky, a blink
     this.st.headXT = -0.28; this.st.headYT = 0.1; this.st.glanceEnd = t + 2.2; this.st.nextGlance = t + 6
     this.st.nextBlink = t + 0.3
@@ -147,6 +148,35 @@ export class RoomStage {
     if (this.lookAuto && this.outfit) this.applyLook(lookFor(m, this.outfit.look.id))
   }
   get mood() { return atmos.mood }
+
+  /** Compile every shader variant and upload every texture now, while the loader is showing, so no
+      first rain, first snow, first hat or first glasses ever makes the page hitch. */
+  private async prewarm() {
+    try {
+      await Promise.race([worldReady, new Promise((r) => setTimeout(r, 8000))])
+      snowify(this.scene); this.snowReady = true
+      // one of each kind of accessory, tiny and out of sight, only so their programs exist
+      const kinds = new Map<string, number>()
+      for (const l of LOOKS) for (const k of [l.head, l.neck, l.face, l.ears ? 'ears' : '']) if (k && !kinds.has(k)) kinds.set(k, l.id)
+      const sets = this.outfit ? [...new Set(kinds.values())].map((id) => this.outfit!.preview(LOOKS[id])) : []
+      if (this.refl) this.refl.mirror.visible = true
+      this.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+        for (const mm of Array.isArray(m) ? m : m ? [m] : []) for (const v of Object.values(mm)) {
+          const tx = v as THREE.Texture
+          if (!tx?.isTexture) continue
+          // sharp at grazing angles: full anisotropic filtering on desktop, a moderate amount on phones
+          if (!(tx as THREE.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture && tx.generateMipmaps !== false) tx.anisotropy = Math.max(tx.anisotropy, isMobile ? 4 : this.renderer.capabilities.getMaxAnisotropy())
+          this.renderer.initTexture(tx)
+        }
+      })
+      await this.renderer.compileAsync(this.scene, this.camera)
+      // one real frame with everything on, to settle the render targets
+      this.renderer.shadowMap.needsUpdate = true
+      this.composer.render()
+      for (const s of sets) s.dispose()
+    } catch (e) { console.warn(e) }
+  }
 
   /** wardrobe: wear look `id`, or null to let the weather choose */
   setLook(id: number | null) {
@@ -256,6 +286,7 @@ export class RoomStage {
     this.renderer.toneMappingExposure = 1.0
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.shadowMap.autoUpdate = false // refreshed by the frame loop (every frame on desktop, every other on phones)
 
     this.scene.background = new THREE.Color('#05070c')
     const sky = buildNight(this.scene, this.time)
@@ -274,11 +305,13 @@ export class RoomStage {
     if (new URLSearchParams(location.search).has('noshadow')) this.renderer.shadowMap.enabled = false
     this.buildRoom()
     this.interior = buildInterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
+    this.interior.group.traverse((o: THREE.Object3D) => { if ((o as THREE.Mesh).isMesh) o.layers.set(ROOM_LAYER) }) // the room never shows in the puddles
     buildHomeExterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
     buildWindFx(this.scene, this.time, isMobile)
     if (!new URLSearchParams(location.search).has('norefl')) this.refl = buildStreetReflection(this.scene, this.time, isMobile)
     this.camera.layers.enable(FAR_LAYER)
     this.camera.layers.enable(FOREST_LAYER)
+    this.camera.layers.enable(ROOM_LAYER)
     buildRain(this.scene, this.time, isMobile)
     buildSnow(this.scene, this.time, isMobile)
     {
@@ -527,7 +560,7 @@ export class RoomStage {
     key.position.set(-1.3, 3.5, -2.7)
     key.target.position.set(0, 1.0, 0.35)
     key.castShadow = true
-    key.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048)
+    key.shadow.mapSize.set(isMobile ? 1024 : 4096, isMobile ? 1024 : 4096)
     key.shadow.camera.near = 1.5
     key.shadow.camera.far = 8
     key.shadow.bias = -0.0004
@@ -640,18 +673,21 @@ export class RoomStage {
         this.windU.value.copy(WIND).applyQuaternion(inv)
 
         this.setupArms()
-        this.opts.onProgress?.(1)
-        this.opts.onReady?.()
-        // the opening: start from the dark at the back of the room
-        intro.start = this.time.value
-        if (new URLSearchParams(location.search).has('skipintro')) { this.time.value += 20; intro.start = 0.001; this.greeted = true }
-        this.st.nextGesture = 1e9
-        this.st.nextGlance = this.time.value + 2.2
+        // build every shader and upload every texture before the curtain opens: nothing stalls later
+        this.prewarm().finally(() => {
+          this.opts.onProgress?.(1)
+          this.opts.onReady?.()
+          // the opening: start from the dark at the back of the room
+          intro.start = this.time.value
+          if (new URLSearchParams(location.search).has('skipintro')) { this.time.value += 20; intro.start = 0.001; this.greeted = true }
+          this.st.nextGesture = 1e9
+          this.st.nextGlance = this.time.value + 2.2
+        })
     }
-    // the model ships as base64 inside a JSON file; read it with real byte progress
-    const EXPECTED = 5_420_000
+    // the model ships as a binary glTF; read it with real byte progress
+    const EXPECTED = 5_150_000
     ;(async () => {
-      const res = await fetch('./matina.json')
+      const res = await fetch('./matina.glb')
       const total = Number(res.headers.get('content-length')) || EXPECTED
       const reader = res.body!.getReader()
       const chunks: Uint8Array[] = []
@@ -662,10 +698,8 @@ export class RoomStage {
         chunks.push(value); got += value.length
         this.opts.onProgress?.(Math.min(0.97, got / total))
       }
-      const text = new TextDecoder().decode(await new Blob(chunks as BlobPart[]).arrayBuffer())
-      const b64 = (JSON.parse(text) as { glb: string }).glb
-      const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
-      loader.parse(bin.buffer, './', onLoad, (err) => console.error(err))
+      const buf = await new Blob(chunks as BlobPart[]).arrayBuffer()
+      loader.parse(buf, './', onLoad, (err) => console.error(err))
     })().catch((err) => console.error(err))
   }
 
@@ -915,7 +949,7 @@ export class RoomStage {
       sh.uniforms.uWindS = windS
       Object.assign(sh.uniforms, this.hatU)
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind; uniform float uWindS; uniform vec3 uHatC; uniform vec3 uHatUp; uniform vec2 uHatR; uniform float uHatK; uniform float uHatA0; uniform vec3 uHatFwd;')
+        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind; uniform float uWindS; uniform vec3 uHatC; uniform vec3 uHatUp; uniform vec2 uHatR; uniform float uHatK; uniform float uHatA0; uniform vec3 uHatFwd; uniform vec3 uScarfC; uniform vec2 uScarfR; uniform float uScarfK;')
         .replace(
           '#include <skinning_vertex>',
           /* glsl */ `#include <skinning_vertex>
@@ -945,6 +979,13 @@ export class RoomStage {
             transformed += wd * w * push * (0.78 + 0.32 * wave);
             transformed += side * w * (0.022 + 0.06 * gust) * wave;
             transformed.y += w * (0.008 + 0.035 * gust * gust) * (0.55 + 0.45 * wave);
+            // a scarf: locks that would pass through it are lifted out over it
+            if (uScarfK > 0.001) {
+              vec3 q = transformed - uScarfC;
+              float band = 1.0 - smoothstep(0.03, 0.075, abs(q.y));
+              float el = length(q.xz / uScarfR);
+              if (el < 1.0 && el > 0.05) transformed.xz = uScarfC.xz + q.xz * mix(1.0, 1.0 / el, band * uScarfK);
+            }
             // under a hat: hair inside the crown is pressed in so nothing pokes through it
             if (uHatK > 0.001) {
               vec3 d = transformed - uHatC;
@@ -954,11 +995,18 @@ export class RoomStage {
               float region = smoothstep(uHatA0 - 0.01, uHatA0 + 0.014, a) * (1.0 - smoothstep(2.6, 3.4, e)) * (1.0 - facePiece); // only above the hat line
               // the fringe roots over the forehead stay where they are, so the fringe still falls from under the hat
               float frontness = dot(normalize(rad + vec3(1e-5)), uHatFwd);
-              region *= 1.0 - smoothstep(0.35, 0.75, frontness) * (1.0 - smoothstep(uHatA0 + 0.035, uHatA0 + 0.07, a));
+              float fz = smoothstep(0.35, 0.75, frontness) * smoothstep(uHatA0 - 0.012, uHatA0 + 0.004, a) * (1.0 - smoothstep(1.8, 2.4, e)) * (1.0 - facePiece);
+              region *= 1.0 - smoothstep(0.35, 0.75, frontness);
               float ne = e > 0.94 ? 0.94 + 0.045 * (1.0 - exp(-(e - 0.94) / 0.045)) : e;
               float sc = e > 1e-4 ? ne / e : 1.0;
               vec3 dn = rad * sc + uHatUp * (a > 0.0 ? a * sc : a);
               transformed = mix(transformed, uHatC + dn, region * uHatK);
+              // the fringe under the front of the hat is tucked down to just below its edge: it still falls over
+              // her forehead, but nothing sticks out through the crown
+              float rl = length(rad);
+              vec3 radC = rl > 1e-5 ? rad * min(1.0, uHatR.x * 1.01 / rl) : rad;
+              vec3 tucked = uHatC + radC + uHatUp * (uHatA0 - 0.012 + max(a - uHatA0, 0.0) * 0.1);
+              transformed = mix(transformed, tucked, fz * uHatK);
             }
           }`,
         )
@@ -1202,9 +1250,17 @@ export class RoomStage {
         hu.uHatK.value = fit.k
         hu.uHatA0.value = fit.a0 * si
         // the hat's front, in the hair's space
-        this.tmpC.set(0, 0, 1).applyQuaternion(this.outfit!.cur!.headItem!.getWorldQuaternion(new THREE.Quaternion())).add(this.tmpA).applyMatrix4(inv).sub(hu.uHatC.value)
+        this.tmpC.set(0, 0, 1).applyQuaternion(this.outfit!.cur!.headItem!.getWorldQuaternion(this.tmpQ)).add(this.tmpA).applyMatrix4(inv).sub(hu.uHatC.value)
         hu.uHatFwd.value.copy(this.tmpC).addScaledVector(hu.uHatUp.value, -this.tmpC.dot(hu.uHatUp.value)).normalize()
       } else hu.uHatK.value = 0
+      // scarf: its ring in the hair's space
+      const sc = this.outfit?.scarfFit(this.tmpA)
+      if (sc && this.hairMesh) {
+        const inv = this.tmpM.copy(this.hairMesh.matrixWorld).invert()
+        hu.uScarfC.value.copy(this.tmpA).applyMatrix4(inv)
+        hu.uScarfR.value.set(sc.rx, sc.rz)
+        hu.uScarfK.value = sc.k
+      } else hu.uScarfK.value = 0
     }
 
     // breath clouds in the cold: one on each exhale, a big one when she blows into her hands
@@ -1472,6 +1528,8 @@ export class RoomStage {
       down one notch (render resolution, mirror size and refresh, bloom, shadows); on fast, high-refresh
       screens it steps back up. Each step is small, so it never visibly jumps. */
   private perf = { acc: 0, n: 0, level: 0, fast: 0, floor: 0 }
+  private shadowEvery = isMobile ? 2 : 1
+  private frameNo = 0
   private applyLevel(l: number) {
     // order of sacrifice: the mirror first, then glow, then shadows; her sharpness (render resolution) last,
     // and never below a crisp floor, so she always stays HD
@@ -1488,11 +1546,9 @@ export class RoomStage {
       r.setQuality(...tiers[l])
     }
     this.bloom.enabled = l < 3 && !new URLSearchParams(location.search).has('nobloom')
-    const shadows = l < 4
-    if (this.renderer.shadowMap.enabled !== shadows) {
-      this.renderer.shadowMap.enabled = shadows
-      this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true })
-    }
+    // shadows are never switched off (that would rebuild every shader and freeze the page): instead
+    // the shadow maps are refreshed less often
+    this.shadowEvery = l >= 4 ? 3 : isMobile ? 2 : 1
     this.resize()
   }
   private adapt(raw: number) {
@@ -1687,6 +1743,8 @@ export class RoomStage {
       this.rays.uniforms.uAspect.value = this.camera.aspect
       this.rays.uniforms.uCol.value.set(L.lightCol[0], L.lightCol[1], L.lightCol[2])
     }
+    this.frameNo++
+    this.renderer.shadowMap.needsUpdate = this.frameNo % this.shadowEvery === 0
     this.composer.render()
   }
 

@@ -159,14 +159,15 @@ function glowTex() {
 
 async function fetchGlb(url: string) {
   const res = await fetch(url)
-  const { glb } = (await res.json()) as { glb: string }
-  return Uint8Array.from(atob(glb), (c) => c.charCodeAt(0)).buffer
+  return res.arrayBuffer()
 }
 
+/** resolves once the trees, houses and street are in the scene (or failed to load) */
+export let worldReady: Promise<void> = Promise.resolve()
 function loadWorld(scene: THREE.Scene, time: { value: number }) {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
-  fetchGlb('./world.json')
+  worldReady = fetchGlb('./world.glb')
     .then((buf) => loader.parseAsync(buf, './'))
     .then((gltf) => placeWorld(scene, gltf.scene, time))
     .catch((e) => console.error(e))

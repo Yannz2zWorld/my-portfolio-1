@@ -156,6 +156,7 @@ const stripeTex = (a: string, b: string) => canvasTex(128, 256, (g) => {
 /* ------------------------------------------------------------------ springs for loose parts */
 
 /** a part hanging from a pivot: it swings back when she moves and streams out in the wind */
+const _p = new THREE.Vector3(), _v = new THREE.Vector3(), _a = new THREE.Vector3(), _f = new THREE.Vector3(), _q = new THREE.Quaternion()
 class Dangle {
   private prev = new THREE.Vector3()
   private vel = new THREE.Vector3()
@@ -165,18 +166,17 @@ class Dangle {
   constructor(readonly pivot: THREE.Object3D, private stiff = 1, private windK = 1) {}
   update(dt: number, wind: THREE.Vector3, gust: number, t: number) {
     if (dt <= 0) return
-    const p = this.pivot.getWorldPosition(new THREE.Vector3())
+    const p = this.pivot.getWorldPosition(_p)
     if (!this.started) { this.prev.copy(p); this.started = true }
-    const v = p.clone().sub(this.prev).divideScalar(dt)
-    const acc = v.clone().sub(this.vel).divideScalar(dt).clampLength(0, 30)
+    const v = _v.copy(p).sub(this.prev).divideScalar(dt)
+    const acc = _a.copy(v).sub(this.vel).divideScalar(dt).clampLength(0, 30)
     this.vel.copy(v); this.prev.copy(p)
     // what pulls on it: gravity, its own inertia, the wind (with a little flutter)
     const flutter = 0.6 + 0.4 * Math.sin(t * 7.3 + p.x * 9) * Math.sin(t * 3.1 + p.z * 5)
-    const f = new THREE.Vector3(0, -9.8, 0).sub(acc.multiplyScalar(0.6)).addScaledVector(wind, (1.2 + 5.5 * gust) * flutter * this.windK)
+    const f = _f.set(0, -9.8, 0).addScaledVector(acc, -0.6).addScaledVector(wind, (1.2 + 5.5 * gust) * flutter * this.windK)
     // into the pivot parent's space
-    const parent = this.pivot.parent!
-    const q = parent.getWorldQuaternion(new THREE.Quaternion()).invert()
-    f.applyQuaternion(q).normalize()
+    this.pivot.parent!.getWorldQuaternion(_q).invert()
+    f.applyQuaternion(_q).normalize()
     const tx = Math.atan2(-f.z, -f.y), tz = Math.atan2(f.x, -f.y)
     const k = 90 * this.stiff, c = 9 * Math.sqrt(this.stiff)
     this.angV.x += ((tx - this.ang.x) * k - this.angV.x * c) * dt
@@ -206,6 +206,7 @@ export interface BodyFit {
 export class LookSet {
   group = new THREE.Group()
   headItem?: THREE.Object3D
+  neckItem?: THREE.Object3D
   /** the inside of the hat for the hair shader (local to the head item) */
   fit?: { rh: number; rv: number; a0: number }
   dangles: Dangle[] = []
@@ -236,6 +237,7 @@ export class LookSet {
   }
   private shiny(color: string, rough = 0.25, metal = 0.9) {
     const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, envMapIntensity: 1.2 })
+    ;(m as unknown as { __snow: boolean }).__snow = true // never snow-covered: it is on her
     this.mats.push(m)
     return m
   }
@@ -245,10 +247,15 @@ export class LookSet {
     o.castShadow = true
     if (outlineW > 0) {
       const om = new THREE.MeshBasicMaterial({ color: '#2a2a33', side: THREE.BackSide })
+      // the width is a uniform, so every outline shares one shader program (no compile on a new look)
+      const uOW = { value: outlineW }
       om.onBeforeCompile = (sh) => {
-        sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `transformed += normalize(normal) * ${outlineW.toFixed(4)};\n#include <project_vertex>`)
+        sh.uniforms.uOW = uOW
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform float uOW;')
+          .replace('#include <project_vertex>', 'transformed += normalize(normal) * uOW;\n#include <project_vertex>')
       }
-      om.customProgramCacheKey = () => 'acc-ol-' + outlineW
+      om.customProgramCacheKey = () => 'acc-ol'
       this.mats.push(om)
       const ol = new THREE.Mesh(g, om)
       ol.castShadow = false
@@ -278,6 +285,7 @@ export class LookSet {
     return b
   }
   private rootsList: THREE.Object3D[] = []
+  get rootsListPublic() { return this.rootsList }
   /** put a piece on her: parented to a bone, keeping where it was built */
   private place(o: THREE.Object3D, bone?: THREE.Bone) {
     this.group.add(o)
@@ -586,6 +594,7 @@ export class LookSet {
         const curve = new THREE.CatmullRomCurve3(pts, false)
         if (L.neck === 'pearls') {
           const pm = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.25, metalness: 0.1, envMapIntensity: 1.3 })
+          ;(pm as unknown as { __snow: boolean }).__snow = true
           this.mats.push(pm)
           const geo = new THREE.SphereGeometry(0.0042, 10, 8); this.geos.push(geo)
           const N = 70
@@ -609,6 +618,7 @@ export class LookSet {
     }
     g.position.copy(C)
     this.place(g, neck)
+    this.neckItem = g
   }
 
   /* -- glasses -- */
@@ -621,6 +631,7 @@ export class LookSet {
       color: L.face === 'sun' ? '#1b1f28' : '#ffffff', transparent: true, opacity: L.face === 'sun' ? 0.82 : 0.12,
       roughness: 0.05, metalness: 0, envMapIntensity: 1.5, depthWrite: false,
     })
+    ;(lensM as unknown as { __snow: boolean }).__snow = true
     this.mats.push(lensM)
     const r = L.face === 'sun' ? 0.023 : 0.02
     for (const sd of [-1, 1]) {
