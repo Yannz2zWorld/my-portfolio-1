@@ -1,13 +1,14 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
-import { buildNight, intro, isMobile, worldReady } from './outdoors'
+import { buildNight, intro, isMobile, worldReady, colliders } from './outdoors'
 import { buildInterior } from './interior'
 import { buildHomeExterior } from './house'
 import { buildWindFx, stepWind, windS, windBase, windDir } from './wind'
 import { atmos, setMood, stepAtmos, snapAtmos, flashBegan, auto, startMood, autoStep, type Mood } from './atmos'
 import { buildSnow, snowify } from './snow'
 import { Outfit } from './outfit'
+import { Marks } from './emote'
 import { LOOKS, lookFor, type Item, type Look } from './wardrobe'
 import { buildStreetReflection, FAR_LAYER, FOREST_LAYER } from './reflect'
 const ROOM_LAYER = 3
@@ -15,7 +16,9 @@ import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill, wetU } from
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 export type CamMode = 'window' | 'orbit' | 'free'
-type Gesture = 'tap' | 'slide' | 'lift' | 'cheek' | 'blow' | 'rub' | 'catch' | 'fan' | 'shade' | 'stretch' | 'yawn' | 'tuck' | 'startle'
+type Gesture = 'tap' | 'slide' | 'lift' | 'cheek' | 'blow' | 'rub' | 'catch' | 'fan' | 'shade' | 'stretch' | 'yawn' | 'tuck' | 'startle' | 'ribbon' | 'tired' | 'pout' | 'fidget'
+/** little scenes she plays in any weather: fixing her ribbon, a tired sigh, a sulk, getting flustered */
+const MOOD_GESTURES: [Gesture, number, number][] = [['ribbon', 0, 3.6], ['tired', -1, 4.2], ['pout', -1, 3.8], ['fidget', 2, 4.0]]
 /** what she tends to do in each kind of weather; arm 2 = both hands */
 const SEASON_GESTURES: Record<string, [Gesture, number, number][]> = {
   snow: [['blow', 2, 3.4], ['catch', 0, 4.2], ['rub', 2, 3.0]],
@@ -111,11 +114,12 @@ export class RoomStage {
   private envAt = [0.05]
   private snowReady = false
   private outfit?: Outfit
-  private hatU = { uHatC: { value: new THREE.Vector3() }, uHatUp: { value: new THREE.Vector3(0, 1, 0) }, uHatR: { value: new THREE.Vector2(0.13, 0.12) }, uHatK: { value: 0 }, uHatA0: { value: 0 }, uHatFwd: { value: new THREE.Vector3(0, 0, 1) }, uScarfC: { value: new THREE.Vector3() }, uScarfR: { value: new THREE.Vector2(0.15, 0.13) }, uScarfK: { value: 0 } }
+  private marks!: Marks
+  private hatU = { uHatC: { value: new THREE.Vector3() }, uHatUp: { value: new THREE.Vector3(0, 1, 0) }, uHatR: { value: new THREE.Vector2(0.13, 0.12) }, uHatK: { value: 0 }, uHatA0: { value: 0 }, uHatFwd: { value: new THREE.Vector3(0, 0, 1) }, uScarfC: { value: new THREE.Vector3() }, uScarfR: { value: new THREE.Vector2(0.15, 0.13) }, uScarfK: { value: 0 }, uSkullC: { value: new THREE.Vector3() }, uSkullR: { value: new THREE.Vector3(0.1, 0.1, 0.1) } }
   private hairMesh?: THREE.Object3D
   private hairMeshes: THREE.SkinnedMesh[] = []
   private refl?: ReturnType<typeof buildStreetReflection>
-  private tmpQ = new THREE.Quaternion(); private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); private tmpC = new THREE.Vector3(); private tmpM = new THREE.Matrix4()
+  private tmpH = new THREE.Vector3(); private tmpQ = new THREE.Quaternion(); private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); private tmpC = new THREE.Vector3(); private tmpM = new THREE.Matrix4()
   costume?: THREE.SkinnedMesh
   private snowAt = -9
   private wasRaining = false
@@ -160,6 +164,7 @@ export class RoomStage {
       for (const l of LOOKS) for (const k of [l.head, l.neck, l.face, l.ears ? 'ears' : '']) if (k && !kinds.has(k)) kinds.set(k, l.id)
       const sets = this.outfit ? [...new Set(kinds.values())].map((id) => this.outfit!.preview(LOOKS[id])) : []
       if (this.refl) this.refl.mirror.visible = true
+      this.marks.prewarm(true)
       this.scene.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
         for (const mm of Array.isArray(m) ? m : m ? [m] : []) for (const v of Object.values(mm)) {
@@ -175,7 +180,61 @@ export class RoomStage {
       this.renderer.shadowMap.needsUpdate = true
       this.composer.render()
       for (const s of sets) s.dispose()
+      this.marks.prewarm(false)
+      // the catalogue's own lighting: build its shaders now too, with a few varied sets on the form
+      if (this.outfit) {
+        this.ensureThumbScene()
+        const shows = [LOOKS.length - 1, LOOKS.length - 8, LOOKS.length - 16, 5, 11].map((id) => this.outfit!.showcase(LOOKS[Math.max(0, id)], this.thumbScene!, { head: true, top: true, skirt: true }))
+        this.thumbCam.position.set(0, 1.2, 2); this.thumbCam.lookAt(0, 1.1, 0); this.thumbCam.updateMatrixWorld()
+        await this.renderer.compileAsync(this.thumbScene!, this.thumbCam)
+        for (const sh of shows) { sh.set.dispose(); sh.form.removeFromParent() }
+      }
     } catch (e) { console.warn(e) }
+  }
+
+  /** keep the free and orbit cameras out of solid things: never under the ground, never inside a
+      neighbour's house, a tree trunk or a lamp post, and in or out of her room only through the window */
+  private camPrev = new THREE.Vector3(0, 1.34, 2.5)
+  private collideCamera(cp: THREE.Vector3) {
+    const M = 0.22
+    const before = cp.clone()
+    // ground (and the room floor)
+    cp.y = Math.max(cp.y, 0.25)
+    // her house: the room is inside; walls are solid except the open window
+    const inBox = (p: THREE.Vector3) => p.x > -4.75 && p.x < 4.75 && p.z > WALL_Z - 0.05 && p.z < 6.75 && p.y < 5.2
+    const inRoom = (p: THREE.Vector3) => p.x > -3.35 && p.x < 3.35 && p.z > WALL_Z + WALL_D + 0.08 && p.z < 6.4 && p.y < 2.5
+    const wasIn = inBox(this.camPrev), nowIn = inBox(cp)
+    if (wasIn && inRoom(this.camPrev)) {
+      // inside the room: stay within its walls, unless heading out through the window
+      const viaWindow = Math.abs(cp.x) < WIN_W - 0.06 && cp.y > SILL_Y + 0.06 && cp.y < WIN_TOP - 0.06
+      if (!viaWindow || cp.z > WALL_Z + WALL_D) {
+        cp.x = THREE.MathUtils.clamp(cp.x, -3.35, 3.35)
+        cp.y = THREE.MathUtils.clamp(cp.y, 0.25, 2.5)
+        cp.z = THREE.MathUtils.clamp(cp.z, viaWindow ? cp.z : WALL_Z + WALL_D + 0.08, 6.4)
+      }
+    } else if (!wasIn && nowIn) {
+      const viaWindow = Math.abs(cp.x) < WIN_W - 0.06 && cp.y > SILL_Y + 0.06 && cp.y < WIN_TOP - 0.06 && this.camPrev.z < WALL_Z
+      if (!viaWindow) cp.copy(this.camPrev)
+    }
+    // neighbours' houses
+    for (const b of colliders.boxes) {
+      if (cp.x > b.min.x - M && cp.x < b.max.x + M && cp.z > b.min.z - M && cp.z < b.max.z + M && cp.y < b.max.y + M) {
+        // push out the short way
+        const dx = Math.min(cp.x - (b.min.x - M), b.max.x + M - cp.x), dz = Math.min(cp.z - (b.min.z - M), b.max.z + M - cp.z), dy = b.max.y + M - cp.y
+        if (dy < dx && dy < dz) cp.y = b.max.y + M
+        else if (dx < dz) cp.x = cp.x - (b.min.x - M) < b.max.x + M - cp.x ? b.min.x - M : b.max.x + M
+        else cp.z = cp.z - (b.min.z - M) < b.max.z + M - cp.z ? b.min.z - M : b.max.z + M
+      }
+    }
+    // trunks and posts
+    for (const p of colliders.posts) {
+      if (cp.y > p.h) continue
+      const dx = cp.x - p.x, dz = cp.z - p.z, d = Math.hypot(dx, dz), r = p.r + M
+      if (d < r) { const k = r / Math.max(d, 1e-4); cp.x = p.x + dx * k; cp.z = p.z + dz * k }
+    }
+    // keep orbiting smooth: move the target with any push in free mode
+    if (this.mode === 'free') this.controls.target.add(cp.clone().sub(before))
+    this.camPrev.copy(cp)
   }
 
   /* ---------------------------------------------------------------- avatar editor */
@@ -229,24 +288,29 @@ export class RoomStage {
     this.thumbCache.set(it.key, p)
     return p
   }
+  private ensureThumbScene() {
+    if (this.thumbScene) return
+    const sc = new THREE.Scene()
+    sc.add(new THREE.HemisphereLight('#ffffff', '#8a8e99', 1.6))
+    const d = new THREE.DirectionalLight('#ffffff', 2.4); d.position.set(1.2, 2, 2.4); sc.add(d)
+    const r = new THREE.DirectionalLight('#cfe0ff', 1.2); r.position.set(-2, 1, -1.5); sc.add(r)
+    sc.environment = this.scene.environment
+    this.thumbScene = sc
+    const S = isMobile ? 160 : 224
+    this.thumbRT = new THREE.WebGLRenderTarget(S, S, { samples: isMobile ? 0 : 4 })
+  }
+  private thumbBusy = false
   private renderThumb() {
+    if (this.thumbBusy) return
     const job = this.thumbQ.shift()
     if (!job || !this.outfit) return
+    this.thumbBusy = true
     const { it } = job
-    if (!this.thumbScene) {
-      const sc = new THREE.Scene()
-      sc.add(new THREE.HemisphereLight('#ffffff', '#8a8e99', 1.6))
-      const d = new THREE.DirectionalLight('#ffffff', 2.4); d.position.set(1.2, 2, 2.4); sc.add(d)
-      const r = new THREE.DirectionalLight('#cfe0ff', 1.2); r.position.set(-2, 1, -1.5); sc.add(r)
-      sc.environment = this.scene.environment
-      this.thumbScene = sc
-      const S = isMobile ? 160 : 224
-      this.thumbRT = new THREE.WebGLRenderTarget(S, S, { samples: isMobile ? 0 : 4 })
-    }
-    const sc = this.thumbScene
+    this.ensureThumbScene()
+    const sc = this.thumbScene!
     // the look to show: the item alone on the form (a set shows everything)
     const cur = this.outfit.look
-    const blank: Partial<Look> = { head: 'none', neck: 'none', face: 'none', ears: false }
+    const blank: Partial<Look> = { head: 'none', neck: 'none', face: 'none', ears: false, back: 'none' }
     const look: Look = it.cat === 'set' ? LOOKS[+it.key.slice(4)] : { ...cur, ...blank, ...it.patch }
     const parts = { head: it.cat !== 'top' && it.cat !== 'skirt', top: it.cat === 'top' || it.cat === 'set', skirt: it.cat === 'skirt' || it.cat === 'set' }
     const { set, form, fit } = this.outfit.showcase(look, sc, parts)
@@ -260,7 +324,7 @@ export class RoomStage {
     }
     const c = box.getCenter(new THREE.Vector3())
     const r = box.getSize(new THREE.Vector3()).length() * 0.5
-    const dir = new THREE.Vector3(0.42, 0.18, 1).normalize()
+    const dir = it.cat === 'back' ? new THREE.Vector3(0.6, 0.25, -1).normalize() : new THREE.Vector3(0.42, 0.18, 1).normalize()
     this.thumbCam.position.copy(c).addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(13)) * 1.02)
     this.thumbCam.lookAt(c)
     this.thumbCam.updateMatrixWorld()
@@ -271,10 +335,13 @@ export class RoomStage {
     rd.render(sc, this.thumbCam)
     const S = this.thumbRT!.width
     const px = new Uint8Array(S * S * 4)
-    rd.readRenderTargetPixels(this.thumbRT!, 0, 0, S, S, px)
     rd.setRenderTarget(prevT); rd.setClearColor(prevC, prevA)
     set.dispose(); form.removeFromParent()
     form.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); const mt = m.material as THREE.MeshToonMaterial; mt.map?.dispose(); mt.dispose() } })
+    // read the picture back without stalling the GPU (the frame keeps going while it arrives)
+    rd.readRenderTargetPixelsAsync(this.thumbRT!, 0, 0, S, S, px).then(() => this.finishThumb(job, px, S)).catch(() => { this.thumbBusy = false; job.res('') })
+  }
+  private finishThumb(job: { res: (url: string) => void }, px: Uint8Array, S: number) {
     // linear light to screen colour, flipped right way up
     const cv = document.createElement('canvas'); cv.width = cv.height = S
     const g = cv.getContext('2d')!
@@ -286,7 +353,7 @@ export class RoomStage {
       img.data[di] = lut[px[si]]; img.data[di + 1] = lut[px[si + 1]]; img.data[di + 2] = lut[px[si + 2]]; img.data[di + 3] = px[si + 3]
     }
     g.putImageData(img, 0, 0)
-    job.res(cv.toDataURL('image/png'))
+    cv.toBlob((b) => { this.thumbBusy = false; job.res(b ? URL.createObjectURL(b) : '') }, 'image/png')
   }
 
   /** wardrobe: wear look `id`, or null to let the weather choose */
@@ -416,6 +483,7 @@ export class RoomStage {
     if (new URLSearchParams(location.search).has('noshadow')) this.renderer.shadowMap.enabled = false
     this.buildRoom()
     this.interior = buildInterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
+    this.marks = new Marks(this.scene)
     this.interior.group.traverse((o: THREE.Object3D) => { if ((o as THREE.Mesh).isMesh) o.layers.set(ROOM_LAYER) }) // the room never shows in the puddles
     buildHomeExterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
     buildWindFx(this.scene, this.time, isMobile)
@@ -901,18 +969,37 @@ export class RoomStage {
       if (name === '黑衣袖') this.sleeveCut(mat)
       const prev = mat.onBeforeCompile.bind(mat)
       const tint = name === 'Body' ? 'vec3(0.42, 0.24, 0.24)' : name === 'Hair' || name === '头发' ? 'vec3(0.38, 0.40, 0.52)' : 'vec3(0.30, 0.30, 0.38)'
+      // one outline normal per position (averaged over the copies a seam makes), so the outline
+      // pushes every copy the same way and never opens a crack along a seam or a hard edge
+      if (!m.geometry.getAttribute('aSmoothN')) {
+        const pos = m.geometry.getAttribute('position'), nor = m.geometry.getAttribute('normal')
+        const acc = new Map<string, THREE.Vector3>(), keys: string[] = []
+        const v = new THREE.Vector3(), nn = new THREE.Vector3()
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i)
+          const k = `${Math.round(v.x * 4000)},${Math.round(v.y * 4000)},${Math.round(v.z * 4000)}`
+          keys.push(k)
+          nn.fromBufferAttribute(nor, i)
+          const a = acc.get(k)
+          if (a) a.add(nn); else acc.set(k, nn.clone())
+        }
+        const out = new Float32Array(pos.count * 3)
+        for (let i = 0; i < pos.count; i++) { const a = acc.get(keys[i])!; const l = a.length() || 1; out[i * 3] = a.x / l; out[i * 3 + 1] = a.y / l; out[i * 3 + 2] = a.z / l }
+        m.geometry.setAttribute('aSmoothN', new THREE.BufferAttribute(out, 3))
+      }
       mat.onBeforeCompile = (sh, r) => {
         prev(sh, r)
         sh.uniforms.uW = this.outlineU.uW
         sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform float uW;')
+          .replace('#include <common>', '#include <common>\nuniform float uW; attribute vec3 aSmoothN;')
+          .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = aSmoothN;\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3( tangent.xyz );\n#endif')
           .replace('#include <project_vertex>', 'transformed += normalize(objectNormal) * uW;\n#include <project_vertex>')
         sh.fragmentShader = sh.fragmentShader.replace(
           '#include <opaque_fragment>',
           `outgoingLight = diffuseColor.rgb * ${tint};\n#include <opaque_fragment>`,
         )
       }
-      mat.customProgramCacheKey = () => 'outline-' + name
+      mat.customProgramCacheKey = () => 'outline2-' + name
       const o = new THREE.SkinnedMesh(m.geometry, mat)
       o.bind(m.skeleton, m.bindMatrix)
       o.bindMode = m.bindMode
@@ -1014,10 +1101,13 @@ export class RoomStage {
             float ph = uTime * (2.6 + 1.4 * uWindS) + p.y * 9.0 + atan(p.z, p.x) * 3.0;
             float amp = (0.004 + 0.02 * uWindS) * wy * wy;
             transformed += wd * amp * (0.75 + 0.35 * sin(ph));
-            transformed += sd * amp * 0.45 * sin(ph * 1.3 + 1.0);
+            // (whole multiples of the angle only, so the cloth stays joined where the angle wraps round)
+            transformed += sd * amp * 0.45 * sin(uTime * 3.4 + p.y * 7.0 + atan(p.z, p.x) * 2.0 + 1.0);
           }`}
           vWY = (modelMatrix * vec4(transformed, 1.0)).y;`)
       const fn = /* glsl */ `
+        #define MAID_SIGN 1.0
+        #define MAID_FRONT 0.06
         varying vec3 vRest; varying float vWY;
         uniform vec3 uTopCol; uniform vec3 uTopAcc; uniform float uTopPat;
         uniform vec3 uSkirtCol; uniform vec3 uSkirtAcc; uniform float uSkirtPat;
@@ -1028,7 +1118,9 @@ export class RoomStage {
           else if (pat < 2.5) m = (step(0.5, fract(q.y * 22.0)) + step(0.5, fract((q.x + q.z) * 22.0))) * 0.5; // gingham
           else if (pat < 3.5) { vec2 c = fract(vec2((q.x + q.z) * 30.0, q.y * 30.0)) - 0.5; m = 1.0 - smoothstep(0.17, 0.22, length(c)); } // dots
           else if (pat < 4.5) { float a = step(0.85, fract(q.y * 12.0)) + step(0.85, fract((q.x + q.z) * 12.0)); float b = step(0.94, fract(q.y * 12.0 + 0.5)) + step(0.94, fract((q.x + q.z) * 12.0 + 0.5)); m = clamp(a * 0.75 + b * 0.5, 0.0, 1.0); } // plaid
-          else m = step(1.165, wy) + step(wy, 0.9) * step(0.86, wy);                               // collar and hem trim
+          else if (pat < 5.5) m = step(1.165, wy) + step(wy, 0.9) * step(0.86, wy);               // collar and hem trim
+          else if (pat < 6.5) m = step(1.165, wy) + (1.0 - step(MAID_FRONT, q.z * MAID_SIGN)) * step(abs(q.x), 0.115) * step(wy, 1.12) * step(0.95, wy); // maid: white bib and collar
+          else m = (1.0 - step(MAID_FRONT, q.z * MAID_SIGN)) * step(abs(q.x), 0.13) + step(wy, 0.42);  // maid apron panel and frilled hem
           return clamp(m, 0.0, 1.0);
         }`
       const recolor = kind === 1 ? /* glsl */ `
@@ -1060,7 +1152,7 @@ export class RoomStage {
       sh.uniforms.uWindS = windS
       Object.assign(sh.uniforms, this.hatU)
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind; uniform float uWindS; uniform vec3 uHatC; uniform vec3 uHatUp; uniform vec2 uHatR; uniform float uHatK; uniform float uHatA0; uniform vec3 uHatFwd; uniform vec3 uScarfC; uniform vec2 uScarfR; uniform float uScarfK;')
+        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec3 uWind; uniform float uWindS; uniform vec3 uHatC; uniform vec3 uHatUp; uniform vec2 uHatR; uniform float uHatK; uniform float uHatA0; uniform vec3 uHatFwd; uniform vec3 uScarfC; uniform vec2 uScarfR; uniform float uScarfK; uniform vec3 uSkullC; uniform vec3 uSkullR;')
         .replace(
           '#include <skinning_vertex>',
           /* glsl */ `#include <skinning_vertex>
@@ -1073,7 +1165,9 @@ export class RoomStage {
             float w = below * below * (0.35 + 0.65 * out_);
             // pieces that sit on the face (blush and fringe shadow) stay put
             vec2 tu = vMapUv;
-            float facePiece = step(0.13, tu.x) * step(tu.x, 0.44) * step(0.51, tu.y) * step(tu.y, 0.74);
+            // decided by where a vertex is, never by its texture coordinates: copies of one vertex along a
+            // texture seam must move together, or the hair tears open along the seam
+            float facePiece = 0.0;
             float faceZone = smoothstep(0.035, 0.07, -p.z) * smoothstep(1.22, 1.27, p.y) * (1. - smoothstep(0.07, 0.11, abs(p.x)));
             w *= (1. - facePiece) * (1. - faceZone * 0.85);
             // everything hugging the head (fringe, side locks around the face) barely moves
@@ -1083,7 +1177,7 @@ export class RoomStage {
             vec3 wd = normalize(uWind + vec3(1e-4));
             vec3 side = normalize(cross(wd, vec3(0., 1., 0.)) + 1e-4);
             // waves run down each lock from root to tip; locks move a little out of step with each other
-            float lock = dot(tu, vec2(37.0, 23.0));
+            float lock = dot(position.xyz, vec3(9.1, 3.7, 7.3)) * 3.0;
             float ph = uTime * (2.4 + 1.6 * gust) - p.y * 7.5 + sin(lock) * 2.0;
             float wave = sin(ph) * 0.6 + sin(ph * 1.93 + 1.3) * 0.3 + sin(ph * 3.7 + lock) * 0.1;
             float push = 0.035 + 0.19 * gust;
@@ -1099,25 +1193,29 @@ export class RoomStage {
             }
             // under a hat: hair inside the crown is pressed in so nothing pokes through it
             if (uHatK > 0.001) {
+              vec3 before = transformed;
               vec3 d = transformed - uHatC;
               float a = dot(d, uHatUp);
               vec3 rad = d - a * uHatUp;
               float e = length(vec2(length(rad) / uHatR.x, max(a, 0.0) / uHatR.y));
-              float region = smoothstep(uHatA0 - 0.01, uHatA0 + 0.014, a) * (1.0 - smoothstep(2.6, 3.4, e)) * (1.0 - facePiece); // only above the hat line
+              float region = smoothstep(uHatA0 - 0.01, uHatA0 + 0.014, a) * (1.0 - smoothstep(2.6, 3.4, e)); // only above the hat line
               // the fringe roots over the forehead stay where they are, so the fringe still falls from under the hat
               float frontness = dot(normalize(rad + vec3(1e-5)), uHatFwd);
               float fz = smoothstep(0.35, 0.75, frontness) * smoothstep(uHatA0 - 0.012, uHatA0 + 0.004, a) * (1.0 - smoothstep(1.8, 2.4, e)) * (1.0 - facePiece);
-              region *= 1.0 - smoothstep(0.35, 0.75, frontness);
+              region *= 1.0 - 0.0 * frontness;
               float ne = e > 0.94 ? 0.94 + 0.045 * (1.0 - exp(-(e - 0.94) / 0.045)) : e;
               float sc = e > 1e-4 ? ne / e : 1.0;
               vec3 dn = rad * sc + uHatUp * (a > 0.0 ? a * sc : a);
               transformed = mix(transformed, uHatC + dn, region * uHatK);
               // the fringe under the front of the hat is tucked down to just below its edge: it still falls over
               // her forehead, but nothing sticks out through the crown
-              float rl = length(rad);
-              vec3 radC = rl > 1e-5 ? rad * min(1.0, uHatR.x * 1.01 / rl) : rad;
-              vec3 tucked = uHatC + radC + uHatUp * (uHatA0 - 0.012 + max(a - uHatA0, 0.0) * 0.1);
-              transformed = mix(transformed, tucked, fz * uHatK);
+              // (the fringe itself is left whole: the hat sits low enough at the front to cover its roots)
+              fz *= 0.0;
+              // never pressed into her head: hair stays on the outside of the skull
+              vec3 so = (before - uSkullC) / uSkullR, sn = (transformed - uSkullC) / uSkullR;
+              float eo = length(so), en = length(sn);
+              float floorE = min(eo, 1.02);
+              if (en < floorE && en > 1e-4) transformed = uSkullC + sn / en * floorE * uSkullR;
             }
           }`,
         )
@@ -1312,6 +1410,9 @@ export class RoomStage {
       const kind = r < 0.3 ? 'happy' : r < 0.55 ? 'hum' : r < 0.78 ? 'shy' : 'peek'
       const dur = kind === 'happy' ? 2.6 : kind === 'hum' ? 5.5 : kind === 'shy' ? 3.6 : 3.4
       s.cute = { kind, t: 0, dur, side: Math.random() < 0.5 ? -1 : 1 }
+      if (kind === 'happy') this.marks.show('sparkle', dur)
+      if (kind === 'hum') this.marks.show('note', dur)
+      if (kind === 'shy') this.marks.show('heart', dur)
       s.glanceEnd = t + dur
       s.nextCute = t + dur + rnd(6, 12)
       s.nextGesture = Math.max(s.nextGesture, t + dur + 1)
@@ -1339,6 +1440,10 @@ export class RoomStage {
       const mid = smooth(Math.min(1, k / 0.25)) * smooth(Math.min(1, (1 - k) / 0.25))
       if (gg.kind === 'stretch' || gg.kind === 'yawn') lid = Math.max(lid, 0.95 * mid)
       if (gg.kind === 'blow') lid = Math.max(lid, 0.6 * mid)
+      if (gg.kind === 'tired') lid = Math.max(lid, 0.58 * mid)
+      if (gg.kind === 'pout') { lid = Math.max(lid, 0.42 * mid); blush += 0.35 * mid }
+      if (gg.kind === 'fidget') { lid = Math.max(lid, 0.32 * mid); blush += 1.0 * mid }
+      if (gg.kind === 'ribbon') lid = Math.max(lid, 0.25 * mid)
       if (gg.kind === 'startle') lid = Math.max(lid, k < 0.35 ? 1 : 0.2 * mid)
       if (gg.kind === 'catch' && k > 0.55) lid = Math.max(lid, 0.75 * smooth(Math.min(1, (k - 0.55) / 0.1)) * smooth(Math.min(1, (1 - k) / 0.15))) // happy squint
       if (gg.kind === 'startle') blush = 0
@@ -1347,6 +1452,7 @@ export class RoomStage {
     this.blinkU.value = lid
     if (this.face && this.blinkIdx >= 0) this.face.morphTargetInfluences![this.blinkIdx] = lid
     this.outfit?.update(dt, L.heat, L.cold, blush, windDir.value, Math.max(0, windS.value - 0.3), t)
+    { const hb = this.bones.head; if (hb) this.marks.update(dt, t, hb.getWorldPosition(this.tmpH), this.camera) }
     // tell the hair where the hat is, in the hair's own space (after skinning)
     {
       const fit = this.outfit && this.hairMesh ? this.outfit.hatFit(this.tmpA, this.tmpB) : null
@@ -1360,6 +1466,11 @@ export class RoomStage {
         hu.uHatR.value.set(fit.rh * si, fit.rv * si)
         hu.uHatK.value = fit.k
         hu.uHatA0.value = fit.a0 * si
+        const o = this.outfit!
+        if (o.skullLocal && this.bones.head) {
+          hu.uSkullC.value.copy(o.skullLocal); this.bones.head.localToWorld(hu.uSkullC.value); hu.uSkullC.value.applyMatrix4(inv)
+          hu.uSkullR.value.copy(o.skullR).multiplyScalar(si)
+        }
         // the hat's front, in the hair's space
         this.tmpC.set(0, 0, 1).applyQuaternion(this.outfit!.cur!.headItem!.getWorldQuaternion(this.tmpQ)).add(this.tmpA).applyMatrix4(inv).sub(hu.uHatC.value)
         hu.uHatFwd.value.copy(this.tmpC).addScaledVector(hu.uHatUp.value, -this.tmpC.dot(hu.uHatUp.value)).normalize()
@@ -1394,7 +1505,19 @@ export class RoomStage {
     if (!s.gesture && t > s.nextGesture) {
       const r = Math.random()
       const pool = SEASON_GESTURES[atmos.mood] ?? []
-      if (pool.length && Math.random() < 0.7) {
+      if (Math.random() < 0.38) {
+        // one of her little scenes
+        const [kind, arm, dur] = MOOD_GESTURES[Math.floor(Math.random() * MOOD_GESTURES.length)]
+        const side = Math.random() < 0.5 ? -1 : 1
+        s.gesture = { kind, arm: arm < 0 ? -1 : arm === 2 ? 2 : Math.random() < 0.5 ? 0 : 1, t: 0, dur }
+        if (kind === 'ribbon') { s.headXT = 0.26; s.headYT = 0 }
+        if (kind === 'tired') { s.headXT = 0.24; s.headYT = side * 0.08; this.marks.show('gloom', dur); this.outfit?.puff(0.7) }
+        if (kind === 'pout') { s.headXT = -0.12; s.headYT = side * 0.5; s.tiltT = side * 0.12; this.marks.show('anger', dur * 0.9) }
+        if (kind === 'fidget') { s.headXT = 0.2; s.headYT = side * 0.28; this.marks.show('heart', dur) }
+        s.glanceEnd = t + dur - 0.2
+        s.nextGesture = t + dur + rnd(3, 6)
+        s.nextBlink = t + 0.1
+      } else if (pool.length && Math.random() < 0.7) {
         // something that belongs to this weather
         const [kind, both, dur] = pool[Math.floor(Math.random() * pool.length)]
         const arm = both === 2 ? 2 : Math.random() < 0.5 ? 0 : 1
@@ -1519,6 +1642,7 @@ export class RoomStage {
     // arms: wrists on the sill, carried by springs so every move has follow-through
     const g = s.gesture
     if (g) g.t += dt
+    if (g && g.arm === -1 && g.t > g.dur) s.gesture = null // face-and-body scenes end here (no hand to end them)
     this.arms.forEach((arm, i) => {
       const sx = Math.sign(arm.rest.x)
       const w = arm.rest.clone()
@@ -1578,6 +1702,19 @@ export class RoomStage {
             const ear = H.clone().add(V(sx * 0.075, 0.075, 0.04))
             const ww = ear.clone().add(V(sx * 0.03, -0.08, 0.05))
             custom = { w: ww, tip: ear.clone().add(V(0, 0.04 + Math.sin(k * Math.PI) * 0.02, -0.035)), pole: down, env }
+            break
+          }
+          case 'ribbon': { // straightening the ribbon at her collar, fingers fussing with it
+            const nk = get('neck')!.getWorldPosition(new THREE.Vector3())
+            const bowP = nk.clone().add(V(0, -0.05, 0.1))
+            const fuss = Math.sin(t * 7) * 0.006 * env
+            const ww = bowP.clone().add(V(sx * 0.03 + fuss, -0.055, 0.035))
+            custom = { w: ww, tip: bowP.clone().add(V(sx * 0.004 - fuss, 0.0, 0.012)), pole: down, env }
+            break
+          }
+          case 'fidget': { // flustered: hands together at her chest, fingers fidgeting
+            const ww = V(sx * 0.035 + Math.sin(t * 6 + i * 2) * 0.006, 1.05, 0.26)
+            custom = { w: ww, tip: ww.clone().add(V(-sx * 0.04, 0.07 + Math.sin(t * 8 + i) * 0.008, 0.02)), pole: down, env }
             break
           }
           case 'startle': { // both hands up to her chest
@@ -1836,6 +1973,7 @@ export class RoomStage {
           cp.z = nz
         }
       }
+      this.collideCamera(cp)
       this.lastCamZ = cp.z
     }
     this.camera.updateMatrixWorld()
@@ -1862,7 +2000,7 @@ export class RoomStage {
     this.renderer.shadowMap.needsUpdate = this.frameNo % this.shadowEvery === 0
     this.composer.render()
     // catalogue pictures, one per frame, after the frame itself (never more than ~2 ms of work)
-    if (this.thumbQ.length) { this.renderThumb(); if (!isMobile) this.renderThumb() }
+    if (this.thumbQ.length && raw < (isMobile ? 0.03 : 0.025)) this.renderThumb()
   }
 
   start() {

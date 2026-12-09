@@ -16,9 +16,11 @@ import * as THREE from 'three'
 type Lit = (mat: THREE.Material, name: string) => void
 
 export type Head = 'none' | 'beanie' | 'sunhat' | 'beret' | 'cap' | 'bucket' | 'boater' | 'headband' | 'catband' | 'flowers' | 'bow' | 'clips' | 'tiara' | 'earmuffs'
+  | 'horns' | 'halo' | 'crown' | 'witch' | 'maid' | 'bunny' | 'fox'
+export type Back = 'none' | 'angel' | 'devil' | 'fairy' | 'devilTail' | 'foxTail' | 'catTail' | 'bigbow'
 export type Neck = 'none' | 'scarf' | 'ribbon' | 'pendant' | 'pearls' | 'brooch'
 export type Face = 'none' | 'round' | 'sun'
-export type Pat = 0 | 1 | 2 | 3 | 4 | 5 // solid, stripes, gingham, dots, plaid, trim
+export type Pat = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 // solid, stripes, gingham, dots, plaid, trim, maid dress (top), maid apron (skirt)
 export interface Look {
   id: number
   name: string
@@ -32,6 +34,8 @@ export interface Look {
   ears: boolean
   earStyle?: 'drop' | 'hoop' | 'stud'
   earCol?: string
+  back?: Back
+  backCol?: string
   metal: string
 }
 
@@ -97,6 +101,36 @@ for (let i = 0; i < 100; i++) {
   })
 }
 
+// themed sets: maid, devil, angel, fairy, queen, witch, bunny, fox
+{
+  const T = (name: string, l: Partial<Look>) => LOOKS.push({
+    id: LOOKS.length, name, season: 'any', top: '#f4f4f4', topAcc: '#222228', topPat: 0, skirt: '#2a2a2f', skirtAcc: '#9a9aa2', skirtPat: 0,
+    head: 'none', headCol: '#222', headAcc: '#fff', neck: 'none', neckCol: '#c9566a', face: 'none', ears: false, metal: '#d8b26a', back: 'none', ...l,
+  })
+  T('Maid Klasik', { top: '#1d1d22', topAcc: '#f7f5f0', topPat: 6, skirt: '#1d1d22', skirtAcc: '#f7f5f0', skirtPat: 7, head: 'maid', headCol: '#f7f5f0', headAcc: '#1d1d22', neck: 'ribbon', neckCol: '#1d1d22', back: 'bigbow', backCol: '#f7f5f0' })
+  T('Maid Mawar', { top: '#7c2638', topAcc: '#fbeff2', topPat: 6, skirt: '#7c2638', skirtAcc: '#fbeff2', skirtPat: 7, head: 'maid', headCol: '#fbeff2', headAcc: '#7c2638', neck: 'ribbon', neckCol: '#c9566a', back: 'bigbow', backCol: '#fbeff2' })
+  T('Maid Langit', { top: '#2f4f7a', topAcc: '#f2f6fa', topPat: 6, skirt: '#2f4f7a', skirtAcc: '#f2f6fa', skirtPat: 7, head: 'maid', headCol: '#f2f6fa', headAcc: '#2f4f7a', neck: 'brooch', neckCol: '#5aa1d6', back: 'bigbow', backCol: '#f2f6fa', ears: true, earStyle: 'stud', earCol: '#5aa1d6' })
+  T('Iblis Kecil', { top: '#26161f', topAcc: '#b8243a', topPat: 5, skirt: '#1a1016', skirtAcc: '#b8243a', skirtPat: 4, head: 'horns', headCol: '#2a1a22', headAcc: '#b8243a', neck: 'pendant', neckCol: '#b8243a', back: 'devil', backCol: '#2a1420', ears: true, earStyle: 'hoop', metal: '#c0c4cc' })
+  T('Iblis Senja', { top: '#3a1d2e', topAcc: '#ef6a3a', topPat: 1, skirt: '#24121c', skirtAcc: '#ef6a3a', skirtPat: 1, head: 'horns', headCol: '#4a1f2c', headAcc: '#ef6a3a', neck: 'brooch', neckCol: '#ef6a3a', back: 'devilTail', backCol: '#3a1424' })
+  T('Iblis Bulan', { top: '#efeaf2', topAcc: '#5a2346', topPat: 5, skirt: '#2a1430', skirtAcc: '#8b3a6b', skirtPat: 0, head: 'horns', headCol: '#1d1420', headAcc: '#8b3a6b', neck: 'pearls', back: 'devil', backCol: '#1d1420', face: 'round', faceCol: '#8b3a6b' })
+  T('Malaikat', { top: '#ffffff', topAcc: '#e8d8a8', topPat: 5, skirt: '#f4f1ea', skirtAcc: '#e8d8a8', skirtPat: 0, head: 'halo', headCol: '#ffe9a8', neck: 'pearls', back: 'angel', backCol: '#ffffff', ears: true, earStyle: 'drop', earCol: '#f4efe6' })
+  T('Malaikat Fajar', { top: '#fff3ec', topAcc: '#ef9a7a', topPat: 3, skirt: '#f6e2d6', skirtAcc: '#ef9a7a', skirtPat: 0, head: 'halo', headCol: '#ffd9a0', neck: 'pendant', neckCol: '#ef9a7a', back: 'angel', backCol: '#fff8f2' })
+  T('Malaikat Biru', { top: '#f2f8fc', topAcc: '#5aa1d6', topPat: 5, skirt: '#dcecf7', skirtAcc: '#5aa1d6', skirtPat: 1, head: 'halo', headCol: '#cfe8ff', neck: 'ribbon', neckCol: '#5aa1d6', back: 'angel', backCol: '#ffffff' })
+  T('Peri Taman', { top: '#f1fbf6', topAcc: '#7fcfac', topPat: 3, skirt: '#4f9f7f', skirtAcc: '#dcf4e9', skirtPat: 0, head: 'flowers', headCol: '#f2a7c0', headAcc: '#fff3a8', neck: 'pendant', neckCol: '#7fcfac', back: 'fairy', backCol: '#a8ffe0' })
+  T('Peri Lavender', { top: '#f3eff8', topAcc: '#8a74b8', topPat: 2, skirt: '#6e5a9e', skirtAcc: '#e3dcf0', skirtPat: 0, head: 'flowers', headCol: '#b9a3e8', headAcc: '#ffffff', neck: 'pearls', back: 'fairy', backCol: '#d8c8ff' })
+  T('Peri Senja', { top: '#fbeee2', topAcc: '#d9773f', topPat: 3, skirt: '#c96d55', skirtAcc: '#ffe0d3', skirtPat: 3, head: 'tiara', neck: 'pendant', neckCol: '#d9773f', back: 'fairy', backCol: '#ffd0a0', ears: true, earStyle: 'drop', earCol: '#d9773f' })
+  T('Ratu Merah', { top: '#7e1a2b', topAcc: '#e3c07a', topPat: 5, skirt: '#5a1220', skirtAcc: '#e3c07a', skirtPat: 0, head: 'crown', headCol: '#e3c07a', headAcc: '#b8243a', neck: 'pendant', neckCol: '#b8243a', ears: true, earStyle: 'drop', earCol: '#b8243a', metal: '#e3c07a' })
+  T('Ratu Malam', { top: '#1a2238', topAcc: '#c7ccd6', topPat: 5, skirt: '#121a2e', skirtAcc: '#c7ccd6', skirtPat: 0, head: 'crown', headCol: '#c7ccd6', headAcc: '#5aa1d6', neck: 'pearls', metal: '#c7ccd6', ears: true, earStyle: 'stud', earCol: '#5aa1d6' })
+  T('Ratu Salju', { top: '#f7f9fc', topAcc: '#9fb2c9', topPat: 5, skirt: '#e9eef5', skirtAcc: '#9fb2c9', skirtPat: 2, head: 'crown', headCol: '#dfe4ea', headAcc: '#9fb2c9', neck: 'pendant', neckCol: '#9fb2c9', metal: '#dfe4ea', back: 'angel', backCol: '#f4f8ff' })
+  T('Penyihir', { top: '#2b2b30', topAcc: '#8a74b8', topPat: 5, skirt: '#1e1b26', skirtAcc: '#8a74b8', skirtPat: 1, head: 'witch', headCol: '#26222e', headAcc: '#8a74b8', neck: 'brooch', neckCol: '#8a74b8', back: 'catTail', backCol: '#26222e' })
+  T('Penyihir Labu', { top: '#2b2b30', topAcc: '#d9773f', topPat: 1, skirt: '#d9773f', skirtAcc: '#2b2b30', skirtPat: 1, head: 'witch', headCol: '#2a2320', headAcc: '#d9773f', neck: 'ribbon', neckCol: '#d9773f', face: 'round', faceCol: '#d8b26a' })
+  T('Kelinci Putih', { top: '#fff6f8', topAcc: '#f2a7c0', topPat: 3, skirt: '#f2a7c0', skirtAcc: '#ffffff', skirtPat: 0, head: 'bunny', headCol: '#ffffff', headAcc: '#f6b8c8', neck: 'ribbon', neckCol: '#f2a7c0' })
+  T('Kelinci Hitam', { top: '#26262b', topAcc: '#e8e8ee', topPat: 5, skirt: '#1d1d22', skirtAcc: '#e8e8ee', skirtPat: 0, head: 'bunny', headCol: '#26262b', headAcc: '#f2a7c0', neck: 'brooch', neckCol: '#c9566a' })
+  T('Rubah Musim Gugur', { top: '#fbeee2', topAcc: '#c96d35', topPat: 4, skirt: '#8a3d22', skirtAcc: '#f3d4b8', skirtPat: 4, head: 'fox', headCol: '#e0823f', headAcc: '#fff3e6', neck: 'scarf', neckCol: '#c96d35', back: 'foxTail', backCol: '#e0823f' })
+  T('Rubah Salju', { top: '#f7f9fc', topAcc: '#9fb2c9', topPat: 4, skirt: '#6f8199', skirtAcc: '#e9eef5', skirtPat: 4, head: 'fox', headCol: '#f4f6fa', headAcc: '#c9d4e2', neck: 'scarf', neckCol: '#9fb2c9', back: 'foxTail', backCol: '#f4f6fa' })
+  T('Kucing Hitam', { top: '#2b2b30', topAcc: '#c9566a', topPat: 5, skirt: '#1d1d22', skirtAcc: '#c9566a', skirtPat: 3, head: 'catband', headCol: '#26262b', headAcc: '#f2a7c0', neck: 'ribbon', neckCol: '#c9566a', back: 'catTail', backCol: '#26262b' })
+}
+
 /** a look that suits the weather */
 export function lookFor(mood: string, avoid = -1) {
   const pool = LOOKS.filter((l) => {
@@ -111,13 +145,18 @@ export function lookFor(mood: string, avoid = -1) {
 
 /* ------------------------------------------------------------------ the item catalogue (avatar editor) */
 
-export type Cat = 'set' | 'head' | 'top' | 'skirt' | 'neck' | 'face' | 'ears'
+export type Cat = 'set' | 'head' | 'top' | 'skirt' | 'neck' | 'face' | 'ears' | 'back'
 export interface Item { key: string; cat: Cat; name: string; patch: Partial<Look> }
 
 const HEAD_NAME: Record<Head, string> = {
   none: 'Tanpa', beanie: 'Kupluk Rajut', sunhat: 'Topi Jerami', boater: 'Topi Boater', beret: 'Beret', cap: 'Topi Bisbol',
   bucket: 'Bucket Hat', headband: 'Bando', catband: 'Bando Telinga Kucing', flowers: 'Mahkota Bunga', bow: 'Pita Besar',
   clips: 'Jepit Rambut', tiara: 'Tiara', earmuffs: 'Penutup Telinga',
+  horns: 'Tanduk Iblis', halo: 'Lingkaran Malaikat', crown: 'Mahkota Ratu', witch: 'Topi Penyihir', maid: 'Bando Maid',
+  bunny: 'Telinga Kelinci', fox: 'Telinga Rubah',
+}
+const BACK_NAME: Record<Back, string> = {
+  none: 'Tanpa', angel: 'Sayap Malaikat', devil: 'Sayap Iblis', fairy: 'Sayap Peri', devilTail: 'Ekor Iblis', foxTail: 'Ekor Rubah', catTail: 'Ekor Kucing', bigbow: 'Pita Punggung',
 }
 const NECK_NAME: Record<Neck, string> = { none: 'Tanpa', scarf: 'Syal Rajut', ribbon: 'Pita Kerah', pendant: 'Kalung Liontin', pearls: 'Kalung Mutiara', brooch: 'Bros Permata' }
 export const PAT_NAME = ['Polos', 'Garis', 'Gingham', 'Polkadot', 'Kotak', 'Aksen Kerah']
@@ -126,6 +165,17 @@ export const ITEMS: Item[] = []
 {
   const pick = (n: number) => THEMES.filter((_, i) => i % Math.ceil(THEMES.length / n) === 0).slice(0, n)
   ITEMS.push({ key: 'head-none', cat: 'head', name: 'Tanpa aksesoris', patch: { head: 'none' } })
+  const EXTRA: [Head, [string, string, string][]][] = [
+    ['horns', [['#2a1a22', '#b8243a', 'Hitam'], ['#f4f0f2', '#c9566a', 'Putih'], ['#7e1a2b', '#e3c07a', 'Merah']]],
+    ['halo', [['#ffe9a8', '', 'Emas'], ['#cfe8ff', '', 'Biru'], ['#ffd0e0', '', 'Merah Muda']]],
+    ['crown', [['#e3c07a', '#b8243a', 'Emas Delima'], ['#c7ccd6', '#5aa1d6', 'Perak Safir'], ['#e3c07a', '#2f9a8e', 'Emas Zamrud']]],
+    ['witch', [['#26222e', '#8a74b8', 'Ungu'], ['#2a2320', '#d9773f', 'Labu'], ['#1f2a44', '#e3c07a', 'Bintang']]],
+    ['maid', [['#f7f5f0', '#1d1d22', 'Hitam'], ['#fbeff2', '#7c2638', 'Mawar'], ['#f2f6fa', '#2f4f7a', 'Biru']]],
+    ['bunny', [['#ffffff', '#f6b8c8', 'Putih'], ['#26262b', '#f2a7c0', 'Hitam'], ['#dcc6a8', '#fff1e0', 'Krem']]],
+    ['fox', [['#e0823f', '#fff3e6', 'Oranye'], ['#f4f6fa', '#c9d4e2', 'Salju'], ['#4a3a32', '#e8d6c4', 'Cokelat']]],
+  ]
+  for (const [h, cols] of EXTRA)
+    for (const [a, b, nm] of cols) ITEMS.push({ key: `head-${h}-${nm}`, cat: 'head', name: `${HEAD_NAME[h]} ${nm}`, patch: { head: h, headCol: a, headAcc: b || a, metal: a } })
   for (const h of HEADS.filter((x) => x !== 'none'))
     for (const th of pick(4)) ITEMS.push({ key: `head-${h}-${th.name}`, cat: 'head', name: `${HEAD_NAME[h]} ${th.name}`, patch: { head: h, headCol: th.a, headAcc: th.b, neckCol: th.a, metal: th.metal } })
   for (let pat = 0; pat < 6; pat++)
@@ -133,6 +183,21 @@ export const ITEMS: Item[] = []
   for (const th of pick(8)) ITEMS.push({ key: `top-full-${th.name}`, cat: 'top', name: `Blus Warna ${th.name}`, patch: { top: th.a, topAcc: th.b, topPat: 5 } })
   for (let pat = 0; pat < 5; pat++)
     for (const th of pick(10)) ITEMS.push({ key: `skirt-${pat}-${th.name}`, cat: 'skirt', name: `Rok ${PAT_NAME[pat]} ${th.name}`, patch: { skirt: th.skirt, skirtAcc: th.skirtAcc, skirtPat: pat as Pat } })
+  for (const [c, a, nm] of [['#1d1d22', '#f7f5f0', 'Hitam'], ['#7c2638', '#fbeff2', 'Mawar'], ['#2f4f7a', '#f2f6fa', 'Biru'], ['#3e5236', '#f1f0e4', 'Hijau']] as const) {
+    ITEMS.push({ key: `top-maid-${nm}`, cat: 'top', name: `Baju Maid ${nm}`, patch: { top: c, topAcc: a, topPat: 6 } })
+    ITEMS.push({ key: `skirt-maid-${nm}`, cat: 'skirt', name: `Rok Celemek Maid ${nm}`, patch: { skirt: c, skirtAcc: a, skirtPat: 7 } })
+  }
+  ITEMS.push({ key: 'back-none', cat: 'back', name: 'Tanpa', patch: { back: 'none' } })
+  const BACKS: [Back, [string, string][]][] = [
+    ['angel', [['#ffffff', 'Putih'], ['#fff3dc', 'Krem'], ['#e8f1ff', 'Biru Muda']]],
+    ['devil', [['#2a1420', 'Hitam'], ['#5a1220', 'Merah Tua'], ['#2c1f44', 'Ungu']]],
+    ['fairy', [['#a8ffe0', 'Hijau Pelangi'], ['#d8c8ff', 'Lavender'], ['#ffd0a0', 'Senja'], ['#a8d8ff', 'Langit']]],
+    ['devilTail', [['#2a1420', 'Hitam'], ['#7e1a2b', 'Merah']]],
+    ['foxTail', [['#e0823f', 'Oranye'], ['#f4f6fa', 'Salju']]],
+    ['catTail', [['#26262b', 'Hitam'], ['#dcc6a8', 'Krem'], ['#9a9aa2', 'Abu']]],
+    ['bigbow', [['#f7f5f0', 'Putih'], ['#c9566a', 'Mawar'], ['#2f4f7a', 'Biru'], ['#1d1d22', 'Hitam']]],
+  ]
+  for (const [b, cols] of BACKS) for (const [c, nm] of cols) ITEMS.push({ key: `back-${b}-${nm}`, cat: 'back', name: `${BACK_NAME[b]} ${nm}`, patch: { back: b, backCol: c } })
   ITEMS.push({ key: 'neck-none', cat: 'neck', name: 'Tanpa aksesoris', patch: { neck: 'none' } })
   for (const n of NECKS.filter((x) => x !== 'none'))
     for (const th of pick(5)) ITEMS.push({ key: `neck-${n}-${th.name}`, cat: 'neck', name: `${NECK_NAME[n]} ${th.name}`, patch: { neck: n, neckCol: th.a, metal: th.metal } })
@@ -274,7 +339,7 @@ class Dangle {
   private ang = new THREE.Vector2()
   private angV = new THREE.Vector2()
   private started = false
-  constructor(readonly pivot: THREE.Object3D, private stiff = 1, private windK = 1) {}
+  constructor(readonly pivot: THREE.Object3D, private stiff = 1, private windK = 1, private upright = false) {}
   update(dt: number, wind: THREE.Vector3, gust: number, t: number) {
     if (dt <= 0) return
     const p = this.pivot.getWorldPosition(_p)
@@ -288,7 +353,9 @@ class Dangle {
     // into the pivot parent's space
     this.pivot.parent!.getWorldQuaternion(_q).invert()
     f.applyQuaternion(_q).normalize()
-    const tx = Math.atan2(-f.z, -f.y), tz = Math.atan2(f.x, -f.y)
+    // upright parts (ears) only lean by the sideways pull, a little
+    let tx = Math.atan2(-f.z, -f.y), tz = Math.atan2(f.x, -f.y)
+    if (this.upright) { tx = THREE.MathUtils.clamp(-f.z * 0.6, -0.5, 0.5); tz = THREE.MathUtils.clamp(f.x * 0.6, -0.5, 0.5) }
     const k = 90 * this.stiff, c = 9 * Math.sqrt(this.stiff)
     this.angV.x += ((tx - this.ang.x) * k - this.angV.x * c) * dt
     this.angV.y += ((tz - this.ang.y) * k - this.angV.y * c) * dt
@@ -308,6 +375,8 @@ export interface BodyFit {
   collarC: THREE.Vector3; collarR: THREE.Vector2 // collar centre and radii (x, z) at collar height
   collarAt: (a: number) => number // outer radius of the collar at angle a (0 = front, +pi/2 = her left)
   hairR: (d: THREE.Vector3) => number // distance from the shell centre to the outside of the hair, direction d
+  backZ: (y: number) => number // the back of her blouse on the centre line at height y
+  bindInv: Map<THREE.Object3D, THREE.Matrix4> // each bone's world matrix at measuring time, inverted
   chestZ: (y: number) => number // front of the blouse on the centre line at height y
   cx: number
 }
@@ -321,6 +390,8 @@ export class LookSet {
   /** the inside of the hat for the hair shader (local to the head item) */
   fit?: { rh: number; rv: number; a0: number }
   dangles: Dangle[] = []
+  bobbers: THREE.Object3D[] = []
+  flappers: { o: THREE.Object3D; sd: number; speed: number; amp: number }[] = []
   private mats: THREE.Material[] = []
   private geos: THREE.BufferGeometry[] = []
 
@@ -338,6 +409,7 @@ export class LookSet {
     this.buildNeck()
     this.buildFace()
     this.buildEars()
+    this.buildBack()
   }
 
   /* -- helpers -- */
@@ -402,7 +474,16 @@ export class LookSet {
   private place(o: THREE.Object3D, bone?: THREE.Bone) {
     this.group.add(o)
     o.updateMatrixWorld(true)
-    if (!this.previewOnly) bone?.attach(o)
+    if (!this.previewOnly && bone) {
+      // everything was built where she stood when she was measured: fix it to the bone as it was then,
+      // so it sits right whatever pose she is in now
+      const inv = this.F.bindInv.get(bone)
+      if (inv) {
+        const m = new THREE.Matrix4().multiplyMatrices(inv, o.matrix)
+        bone.add(o)
+        m.decompose(o.position, o.quaternion, o.scale)
+      } else bone.attach(o)
+    }
     o.userData.base = o.scale.clone()
     this.rootsList.push(o)
   }
@@ -445,7 +526,7 @@ export class LookSet {
         pom.position.y = 0.014; piv.add(pom)
         this.dangles.push(new Dangle(piv, 2.2, 0.5))
         g.add(cap, cuff, piv)
-        g.rotation.set(-0.3, 0, -0.04)
+        g.rotation.set(-0.25, 0, -0.04)
         fit = { rh: rh * 1.03, rv: rv * 1.02, a0: Math.cos(1.7) * rv }
         break
       }
@@ -470,7 +551,7 @@ export class LookSet {
         const bw = this.bow(ribM, 0.014)
         bw.position.set(-CR - 0.003, base + 0.013, -0.03); bw.rotation.y = -Math.PI / 2
         g.add(crown, brim, rib, bw)
-        g.rotation.set(-0.12, 0, 0.05)
+        g.rotation.set(-0.1, 0, 0.05)
         // the hair is pressed below the crown: a shell whose top sits inside it
         fit = { rh: CR, rv: base + CH * 0.95, a0: base }
         break
@@ -479,15 +560,15 @@ export class LookSet {
         const felt = this.toon('Hat', { map: feltTex(main) })
         const top = this.mesh(new THREE.SphereGeometry(1, 40, 20), felt, 0.0026)
         top.scale.set(rh * 1.3, rv * 0.48, rh * 1.3)
-        top.position.set(0.012, rv * 0.56, -0.01)
+        top.position.set(0.012, rv * 0.58, -0.01)
         top.rotation.z = -0.22
         const band = this.mesh(new THREE.TorusGeometry(rh * 0.95, 0.008, 10, 48), felt, 0.0018)
-        band.rotation.x = Math.PI / 2; band.position.y = rv * 0.14
+        band.rotation.x = Math.PI / 2; band.position.y = rv * 0.12
         const stalk = this.mesh(new THREE.CylinderGeometry(0.003, 0.004, 0.014, 8), felt, 0.001)
         stalk.position.set(0.03, rv * 0.98, -0.012)
         g.add(top, band, stalk)
-        g.rotation.set(-0.18, 0, 0.12)
-        fit = { rh: rh * 0.98, rv: rv * 0.98, a0: rv * 0.14 }
+        g.rotation.set(-0.12, 0, 0.12)
+        fit = { rh: rh * 0.98, rv: rv * 1.0, a0: rv * 0.12 }
         break
       }
       case 'cap': {
@@ -503,7 +584,7 @@ export class LookSet {
         const btn = this.mesh(new THREE.SphereGeometry(0.008, 10, 8), cloth, 0.001)
         btn.position.y = rv * 1.0
         g.add(crown, visor, btn)
-        g.rotation.set(-0.14, 0, 0)
+        g.rotation.set(-0.1, 0, 0)
         fit = { rh: rh * 1.04, rv, a0: Math.cos(1.52) * rv }
         break
       }
@@ -511,14 +592,14 @@ export class LookSet {
         const cloth = this.toon('Hat', { map: feltTex(main), side: THREE.DoubleSide })
         const prof = [new THREE.Vector2(rh * 1.02, 0), new THREE.Vector2(rh * 0.99, rv * 0.55), new THREE.Vector2(rh * 0.9, rv * 0.9), new THREE.Vector2(rh * 0.6, rv * 1.0), new THREE.Vector2(0, rv * 1.01)]
         const crown = this.mesh(new THREE.LatheGeometry(prof, 48), cloth, 0.0026)
-        crown.position.y = rv * 0.12
+        crown.position.y = rv * 0.06
         const brimPts: THREE.Vector2[] = []
         for (let i = 0; i <= 6; i++) brimPts.push(new THREE.Vector2(rh * 1.02 + (i / 6) * 0.05, -(i / 6) * 0.03))
         const brim = this.mesh(new THREE.LatheGeometry(brimPts, 48), cloth, 0.0024)
-        brim.position.y = rv * 0.12
+        brim.position.y = rv * 0.06
         g.add(crown, brim)
-        g.rotation.set(-0.18, 0, 0)
-        fit = { rh: rh * 1.0, rv: rv * 1.1, a0: rv * 0.12 }
+        g.rotation.set(-0.1, 0, 0)
+        fit = { rh: rh * 1.0, rv: rv * 1.06, a0: rv * 0.06 }
         break
       }
       case 'headband':
@@ -532,8 +613,11 @@ export class LookSet {
         for (let i = 0; i <= 28; i++) pts.push(this.onHair(dirAt(0.1 * Math.PI + (i / 28) * 0.8 * Math.PI), L.head === 'tiara' ? 0.01 : 0.012).p)
         const curve = new THREE.CatmullRomCurve3(pts)
         const m = L.head === 'tiara' ? this.shiny(L.metal) : this.toon('Hat', { color: main })
-        const band = this.mesh(new THREE.TubeGeometry(curve, 64, L.head === 'tiara' ? 0.0036 : 0.0068, 10, false), m, L.head === 'tiara' ? 0 : 0.0016)
+        const R0 = L.head === 'tiara' ? 0.0036 : 0.0068
+        const band = this.mesh(new THREE.TubeGeometry(curve, 64, R0, 10, false), m, L.head === 'tiara' ? 0 : 0.0016)
         g.add(band)
+        // round ends: no open tube showing
+        for (const u of [0, 1]) { const cap = this.mesh(new THREE.SphereGeometry(R0, 10, 8), m, 0); cap.position.copy(curve.getPoint(u)); g.add(cap) }
         if (L.head === 'catband') {
           for (const sd of [-1, 1]) {
             const h = this.onHair(dirAt(Math.PI / 2 + sd * 0.55), 0.01)
@@ -621,6 +705,185 @@ export class LookSet {
         }
         break
       }
+      case 'horns': {
+        // two small curved horns rising out of the hair, a little back from the fringe
+        fit = undefined
+        const m = this.toon('Hat', { color: main })
+        const tipM = this.toon('Hat', { color: acc })
+        for (const sd of [-1, 1]) {
+          const h = this.onHair(new THREE.Vector3(sd * 0.48, 0.82, 0.3), -0.006)
+          const pts: THREE.Vector3[] = []
+          for (let i = 0; i <= 10; i++) { const u = i / 10; pts.push(new THREE.Vector3(sd * u * 0.018, u * 0.06, -u * u * 0.03)) }
+          const curve = new THREE.CatmullRomCurve3(pts)
+          const geo = new THREE.TubeGeometry(curve, 20, 0.011, 10, false)
+          // taper the tube to a point
+          const pos = geo.getAttribute('position'), cen = new THREE.Vector3()
+          for (let i = 0; i < pos.count; i++) {
+            const seg = Math.floor(i / 11) / 20
+            curve.getPoint(Math.min(1, seg), cen)
+            const v = new THREE.Vector3().fromBufferAttribute(pos, i).sub(cen).multiplyScalar(Math.max(0.05, 1 - seg * 0.95)).add(cen)
+            pos.setXYZ(i, v.x, v.y, v.z)
+          }
+          geo.computeVertexNormals()
+          const horn = this.mesh(geo, seg2(m), 0.0016)
+          const tip = this.mesh(new THREE.ConeGeometry(0.004, 0.012, 8), tipM, 0)
+          tip.position.copy(curve.getPoint(1)); tip.lookAt(curve.getPoint(1).add(curve.getTangent(1)))
+          tip.rotateX(Math.PI / 2)
+          const holder = new THREE.Group(); holder.position.copy(h.p); holder.quaternion.copy(h.q); holder.rotateX(-0.3)
+          holder.add(horn, tip)
+          g.add(holder)
+        }
+        function seg2(x: THREE.Material) { return x }
+        break
+      }
+      case 'halo': {
+        // a ring of light floating above her head, bobbing gently
+        fit = undefined
+        const lm = new THREE.MeshBasicMaterial({ color: new THREE.Color(main).multiplyScalar(2.2), toneMapped: true })
+        this.mats.push(lm)
+        const ring = this.mesh(new THREE.TorusGeometry(0.07, 0.0055, 12, 64), lm, 0)
+        ring.rotation.x = Math.PI / 2 - 0.25
+        const top = this.onHair(new THREE.Vector3(0, 1, -0.2), 0.05)
+        const piv = new THREE.Group(); piv.position.copy(top.p)
+        piv.add(ring)
+        piv.userData.bob = true
+        g.add(piv)
+        this.bobbers.push(piv)
+        break
+      }
+      case 'crown': {
+        // a queen's crown: a band with points, a jewel on each, sitting on the hair
+        fit = undefined
+        const gold = this.shiny(main, 0.22, 0.95)
+        const gemM = this.shiny(acc, 0.05, 0.2)
+        const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.28)
+        const N = 40, ring: THREE.Vector3[] = []
+        const el = 0.62
+        for (let i = 0; i < N; i++) {
+          const az = (i / N) * Math.PI * 2
+          ring.push(this.onHair(new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).applyQuaternion(tilt), 0.006).p)
+        }
+        const band = this.mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ring, true), 80, 0.006, 8, true), gold, 0)
+        band.scale.set(1, 1.6, 1)
+        g.add(band)
+        for (let i = 0; i < 8; i++) {
+          const az = (i / 8) * Math.PI * 2
+          const d = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).applyQuaternion(tilt)
+          const h = this.onHair(d, 0.006)
+          const pt = new THREE.Group(); pt.position.copy(h.p)
+          pt.lookAt(h.p.clone().add(new THREE.Vector3(0, 1, 0).applyQuaternion(tilt)))
+          pt.rotateX(Math.PI / 2)
+          const spike = this.mesh(new THREE.ConeGeometry(0.009, i % 2 === 0 ? 0.04 : 0.026, 4), gold, 0)
+          spike.position.y = i % 2 === 0 ? 0.02 : 0.013
+          const ball = this.mesh(new THREE.SphereGeometry(0.0045, 10, 8), gold, 0)
+          ball.position.y = i % 2 === 0 ? 0.042 : 0.028
+          pt.add(spike, ball)
+          const gem = this.mesh(new THREE.OctahedronGeometry(0.0065, 0), gemM, 0)
+          gem.position.set(0, 0.004, 0); gem.scale.set(1, 1.3, 0.6)
+          pt.add(gem)
+          g.add(pt)
+        }
+        break
+      }
+      case 'witch': {
+        // a tall pointed hat with a bent tip and a wide brim; its tip swings
+        const felt = this.toon('Hat', { map: feltTex(main), side: THREE.DoubleSide })
+        const CR = rh * 1.02
+        const crownPts: THREE.Vector2[] = []
+        for (let i = 0; i <= 12; i++) { const u = i / 12; crownPts.push(new THREE.Vector2(CR * (1 - u) * (1 - 0.15 * Math.sin(u * Math.PI)) + 0.002, u * 0.17)) }
+        const crown = this.mesh(new THREE.LatheGeometry(crownPts, 40), felt, 0.0026)
+        crown.position.y = rv * 0.1
+        const piv = new THREE.Group(); piv.position.y = rv * 0.1 + 0.165
+        const tipPts: THREE.Vector2[] = []
+        for (let i = 0; i <= 6; i++) { const u = i / 6; tipPts.push(new THREE.Vector2(0.012 * (1 - u) + 0.001, u * 0.07)) }
+        const tip = this.mesh(new THREE.LatheGeometry(tipPts, 16), felt, 0.002)
+        tip.rotation.x = -0.9
+        piv.add(tip)
+        this.dangles.push(new Dangle(piv, 1.2, 0.5))
+        const brimPts: THREE.Vector2[] = []
+        for (let i = 0; i <= 8; i++) brimPts.push(new THREE.Vector2(CR - 0.002 + (i / 8) * 0.11, -Math.pow(i / 8, 2) * 0.012 + Math.sin((i / 8) * Math.PI) * 0.004))
+        const brim = this.mesh(new THREE.LatheGeometry(brimPts, 64), felt, 0.0026)
+        brim.position.y = rv * 0.1
+        const ribM = this.toon('Ribbon', { color: acc })
+        const rib = this.mesh(new THREE.CylinderGeometry(CR * 0.97, CR * 1.0, 0.024, 40, 1, true), ribM, 0)
+        rib.position.y = rv * 0.1 + 0.014
+        const buckle = this.mesh(new THREE.TorusGeometry(0.01, 0.0025, 6, 4), this.shiny(L.metal), 0)
+        buckle.position.set(0, rv * 0.1 + 0.014, CR * 0.99); buckle.rotation.z = Math.PI / 4
+        g.add(crown, piv, brim, rib, buckle)
+        g.rotation.set(-0.1, 0, 0.08)
+        fit = { rh: CR, rv: rv * 0.1 + 0.15, a0: rv * 0.1 }
+        break
+      }
+      case 'maid': {
+        // a maid's headdress: a frilled white band across the top of the head with a ribbon at each side
+        fit = undefined
+        const lace = this.toon('Hat', { color: main })
+        const ribM = this.toon('Ribbon', { color: acc })
+        const tb = 0.5
+        const dirAt = (th: number) => new THREE.Vector3(Math.cos(th), Math.sin(th) * Math.cos(tb), -Math.sin(th) * Math.sin(tb) + 0.12)
+        const pts: THREE.Vector3[] = []
+        for (let i = 0; i <= 24; i++) pts.push(this.onHair(dirAt(0.18 * Math.PI + (i / 24) * 0.64 * Math.PI), 0.01).p)
+        const curve = new THREE.CatmullRomCurve3(pts)
+        g.add(this.mesh(new THREE.TubeGeometry(curve, 48, 0.006, 8, false), ribM, 0.0014))
+        for (const u of [0, 1]) { const cap = this.mesh(new THREE.SphereGeometry(0.006, 8, 6), ribM, 0); cap.position.copy(curve.getPoint(u)); g.add(cap) }
+        // the frill: small pleats standing up along the band
+        for (let i = 0; i < 22; i++) {
+          const u = (i + 0.5) / 22
+          const p = curve.getPoint(u), tan = curve.getTangent(u)
+          const out = p.clone().normalize()
+          const pl = this.mesh(new THREE.CylinderGeometry(0.0001, 0.011, 0.028, 6, 1), lace, 0.001)
+          pl.position.copy(p).addScaledVector(out, 0.012)
+          pl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), out.clone().addScaledVector(new THREE.Vector3(0, 0, 1), 0.25).normalize())
+          pl.scale.set(1, 1, 0.35)
+          pl.rotateY(Math.atan2(tan.x, tan.z))
+          g.add(pl)
+        }
+        for (const sd of [-1, 1]) {
+          const h = this.onHair(dirAt(sd < 0 ? 0.82 * Math.PI : 0.18 * Math.PI), 0.012)
+          const holder = new THREE.Group(); holder.position.copy(h.p); holder.quaternion.copy(h.q); holder.rotateX(-Math.PI / 2)
+          holder.add(this.bow(ribM, 0.013))
+          g.add(holder)
+        }
+        break
+      }
+      case 'bunny':
+      case 'fox': {
+        // a headband with long ears (bunny ears flop and swing; fox ears stand up)
+        fit = undefined
+        const tb = 0.3
+        const dirAt = (th: number) => new THREE.Vector3(Math.cos(th), Math.sin(th) * Math.cos(tb), -Math.sin(th) * Math.sin(tb))
+        const pts: THREE.Vector3[] = []
+        for (let i = 0; i <= 28; i++) pts.push(this.onHair(dirAt(0.1 * Math.PI + (i / 28) * 0.8 * Math.PI), 0.012).p)
+        const bcv = new THREE.CatmullRomCurve3(pts), bm = this.toon('Hat', { color: main })
+        g.add(this.mesh(new THREE.TubeGeometry(bcv, 64, 0.0062, 10, false), bm, 0.0016))
+        for (const u of [0, 1]) { const cap = this.mesh(new THREE.SphereGeometry(0.0062, 8, 6), bm, 0); cap.position.copy(bcv.getPoint(u)); g.add(cap) }
+        const outer = this.toon('Hat', { color: main }), inner = this.toon('Hat', { color: acc })
+        for (const sd of [-1, 1]) {
+          const h = this.onHair(dirAt(Math.PI / 2 + sd * (L.head === 'bunny' ? 0.3 : 0.55)), 0.01)
+          const ear = new THREE.Group(); ear.position.copy(h.p); ear.quaternion.copy(h.q)
+          if (L.head === 'bunny') {
+            const piv = new THREE.Group()
+            const e = this.mesh(new THREE.CapsuleGeometry(0.017, 0.1, 6, 14), outer, 0.0018)
+            e.scale.set(1, 1, 0.38); e.position.y = 0.065
+            const ein = this.mesh(new THREE.CapsuleGeometry(0.01, 0.08, 6, 12), inner, 0)
+            ein.scale.set(1, 1, 0.3); ein.position.set(0, 0.065, 0.005)
+            piv.add(e, ein)
+            piv.rotation.set(-0.15, 0, -sd * 0.18)
+            const spring = new THREE.Group(); spring.add(piv)
+            ear.add(spring)
+            // the upper part flops back and swings
+            this.dangles.push(new Dangle(spring, 0.5, 0.6, true))
+          } else {
+            const e = this.mesh(new THREE.ConeGeometry(0.03, 0.06, 4, 1), outer, 0.0018)
+            e.scale.set(1, 1, 0.45); e.position.y = 0.028
+            const ein = this.mesh(new THREE.ConeGeometry(0.019, 0.04, 4, 1), inner, 0)
+            ein.scale.set(1, 1, 0.3); ein.position.set(0, 0.024, 0.008)
+            ear.add(e, ein)
+          }
+          g.add(ear)
+        }
+        break
+      }
       case 'earmuffs': {
         fit = undefined
         const bandM = this.toon('Hat', { color: '#3b3b44' })
@@ -629,8 +892,10 @@ export class LookSet {
           const th = 0.02 * Math.PI + (i / 24) * 0.96 * Math.PI
           pts.push(this.onHair(new THREE.Vector3(Math.cos(th), Math.sin(th), -0.08 * Math.sin(th)), 0.012).p)
         }
-        const band = this.mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.0055, 8, false), bandM, 0.0015)
+        const bc = new THREE.CatmullRomCurve3(pts)
+        const band = this.mesh(new THREE.TubeGeometry(bc, 48, 0.0055, 8, false), bandM, 0.0015)
         g.add(band)
+        for (const u of [0, 1]) { const cap = this.mesh(new THREE.SphereGeometry(0.0055, 8, 6), bandM, 0); cap.position.copy(bc.getPoint(u)); g.add(cap) }
         const fuzz = this.toon('Hat', { map: feltTex(main) })
         for (const sd of [-1, 1]) {
           const h = this.onHair(new THREE.Vector3(sd, -0.05, -0.08), 0.016)
@@ -794,8 +1059,132 @@ export class LookSet {
     }
   }
 
+  /* -- on her back: wings, tails, a big bow -- */
+  private buildBack() {
+    const L = this.look, F = this.F
+    const b = L.back ?? 'none'
+    if (b === 'none') return
+    const col = L.backCol ?? '#ffffff'
+    const chest = this.bones.chest ?? this.bones.spine
+    const y = F.collarC.y - 0.1
+    const root = new THREE.Vector3(F.cx, y, F.backZ(y) - 0.012)
+    const g = new THREE.Group()
+    g.position.copy(root)
+    if (b === 'angel' || b === 'devil' || b === 'fairy') {
+      for (const sd of [-1, 1]) {
+        const wing = new THREE.Group()
+        wing.position.set(sd * 0.035, 0.02, 0)
+        if (b === 'angel') {
+          // layered feathers in a fan
+          const fm = this.toon('Wing', { color: col, side: THREE.DoubleSide })
+          for (let row = 0; row < 3; row++)
+            for (let i = 0; i < 7; i++) {
+              const len = 0.15 + row * 0.1 - i * 0.008
+              const sh = new THREE.Shape()
+              sh.moveTo(0, 0); sh.quadraticCurveTo(0.018, len * 0.5, 0, len); sh.quadraticCurveTo(-0.014, len * 0.5, 0, 0)
+              const f = this.mesh(new THREE.ShapeGeometry(sh, 6), fm, 0.0012)
+              const a = -0.2 - i * 0.22 + row * 0.05
+              f.position.set(sd * (0.02 + i * 0.026 + row * 0.012), 0.03 + i * 0.006 - row * 0.03, -0.005 * row)
+              f.rotation.set(0, sd * 0.4, sd * (Math.PI / 2 + a))
+              wing.add(f)
+            }
+        } else if (b === 'devil') {
+          // a bat wing: bony struts and scalloped membrane
+          const sh = new THREE.Shape()
+          sh.moveTo(0, 0); sh.lineTo(0.08, 0.12); sh.lineTo(0.2, 0.1)
+          sh.quadraticCurveTo(0.17, 0.05, 0.19, 0.0); sh.quadraticCurveTo(0.14, 0.0, 0.14, -0.05); sh.quadraticCurveTo(0.09, -0.03, 0.07, -0.08)
+          sh.quadraticCurveTo(0.04, -0.03, 0, 0)
+          const mem = this.mesh(new THREE.ShapeGeometry(sh, 8), this.toon('Wing', { color: col, side: THREE.DoubleSide }), 0.0016)
+          mem.scale.set(sd, 1, 1)
+          wing.add(mem)
+          wing.scale.setScalar(1.45)
+          const boneM = this.toon('Wing', { color: new THREE.Color(col).multiplyScalar(0.6).getStyle() })
+          for (const [x, yy] of [[0.2, 0.1], [0.19, 0.0], [0.14, -0.05], [0.07, -0.08]]) {
+            const st = this.mesh(new THREE.CylinderGeometry(0.002, 0.004, Math.hypot(x, yy - 0.12) , 6), boneM, 0)
+            const from = new THREE.Vector3(sd * 0.08, 0.12, 0), to = new THREE.Vector3(sd * x, yy, 0)
+            st.position.copy(from).add(to).multiplyScalar(0.5)
+            st.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), to.clone().sub(from).normalize())
+            wing.add(st)
+          }
+          const arm = this.mesh(new THREE.CylinderGeometry(0.003, 0.005, 0.145, 6), boneM, 0)
+          arm.position.set(sd * 0.04, 0.06, 0); arm.rotation.z = -sd * 0.59
+          wing.add(arm)
+        } else {
+          // fairy: thin glassy wings with a rainbow sheen, two lobes each side
+          const tex = canvasTex(128, 128, (c) => {
+            const gr = c.createLinearGradient(0, 0, 128, 128)
+            gr.addColorStop(0, 'rgba(255,255,255,0.85)'); gr.addColorStop(0.5, col); gr.addColorStop(1, 'rgba(255,200,255,0.75)')
+            c.fillStyle = gr; c.fillRect(0, 0, 128, 128)
+            c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = 2
+            for (let i = 0; i < 6; i++) { c.beginPath(); c.moveTo(0, 128); c.quadraticCurveTo(40 + i * 10, 60, 128, i * 24); c.stroke() }
+          })
+          const wm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false })
+          ;(wm as unknown as { __snow: boolean }).__snow = true
+          this.mats.push(wm)
+          for (const [w, h, a, yy] of [[0.15, 0.1, 0.55, 0.03], [0.1, 0.07, -0.45, -0.02]] as const) {
+            const lobe = this.mesh(new THREE.CircleGeometry(1, 32), wm, 0)
+            lobe.scale.set(w, h, 1)
+            lobe.position.set(sd * w * 0.92, yy, 0)
+            lobe.rotation.z = sd * a
+            lobe.renderOrder = 9
+            wing.add(lobe)
+          }
+        }
+        // the wing angles out behind her and beats slowly (the fairy's flutter)
+        const hinge = new THREE.Group()
+        hinge.add(wing)
+        hinge.rotation.set(0.15, 0, 0)
+        g.add(hinge)
+        this.flappers.push({ o: hinge, sd: -sd, speed: b === 'fairy' ? 9 : 1.6, amp: b === 'fairy' ? 0.25 : 0.12 })
+      }
+    } else if (b === 'bigbow') {
+      const m = this.toon('Ribbon', { color: col })
+      const bw = this.bow(m, 0.05)
+      bw.position.y = -0.13
+      bw.rotation.y = Math.PI
+      g.add(bw)
+    } else {
+      // tails hang from the small of her back and swing as she moves
+      const m = this.toon('Tail', { color: col })
+      const piv = new THREE.Group()
+      piv.position.set(0, -0.26, -0.03)
+      if (b === 'foxTail') {
+        const prof: THREE.Vector2[] = []
+        for (let i = 0; i <= 12; i++) { const u = i / 12; prof.push(new THREE.Vector2(Math.sin(u * Math.PI) * 0.05 * (1 - u * 0.3) + 0.004, -u * 0.26)) }
+        const tail = this.mesh(new THREE.LatheGeometry(prof, 20), m, 0.0022)
+        tail.rotation.x = -0.6
+        const tipPr: THREE.Vector2[] = []
+        for (let i = 0; i <= 6; i++) { const u = i / 6; tipPr.push(new THREE.Vector2(Math.sin((0.6 + u * 0.4) * Math.PI) * 0.045 + 0.002, -0.2 - u * 0.06)) }
+        const tip = this.mesh(new THREE.LatheGeometry(tipPr, 20), this.toon('Tail', { color: '#fffaf2' }), 0)
+        tail.add(tip)
+        piv.add(tail)
+      } else {
+        const pts: THREE.Vector3[] = []
+        for (let i = 0; i <= 12; i++) { const u = i / 12; pts.push(new THREE.Vector3(Math.sin(u * 3) * 0.04, -u * 0.3, -Math.sin(u * 2.2) * 0.1)) }
+        const curve = new THREE.CatmullRomCurve3(pts)
+        const tr = b === 'catTail' ? 0.011 : 0.006
+        piv.add(this.mesh(new THREE.TubeGeometry(curve, 40, tr, 8, false), m, 0.0016))
+        const rc = this.mesh(new THREE.SphereGeometry(tr, 8, 6), m, 0); piv.add(rc)
+        if (b === 'devilTail') {
+          const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.quadraticCurveTo(0.03, -0.01, 0, -0.045); sh.quadraticCurveTo(-0.03, -0.01, 0, 0)
+          const spade = this.mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.006, bevelEnabled: false }), m, 0.0014)
+          spade.position.copy(curve.getPoint(1)); spade.rotation.y = Math.PI / 2
+          piv.add(spade)
+        } else {
+          const tip = this.mesh(new THREE.SphereGeometry(0.012, 10, 8), m, 0)
+          tip.position.copy(curve.getPoint(1)); piv.add(tip)
+        }
+      }
+      g.add(piv)
+      this.dangles.push(new Dangle(piv, 0.45, 0.8))
+    }
+    this.place(g, chest)
+  }
+
   update(dt: number, wind: THREE.Vector3, gust: number, t: number) {
     for (const d of this.dangles) d.update(dt, wind, gust, t)
+    for (const b of this.bobbers) { b.position.y += Math.sin(t * 1.8) * 0.00004; b.rotation.y = t * 0.6 }
+    for (const f of this.flappers) f.o.rotation.y = f.sd * (0.35 + Math.sin(t * f.speed) * f.amp)
   }
 
   /** pop on and off with a spring from the outside */

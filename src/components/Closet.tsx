@@ -16,6 +16,7 @@ const TABS: { id: Cat; label: string }[] = [
   { id: 'neck', label: 'Leher' },
   { id: 'face', label: 'Kacamata' },
   { id: 'ears', label: 'Anting' },
+  { id: 'back', label: 'Punggung' },
 ]
 
 function Thumb({ stage, it }: { stage: RoomStage; it: Item }) {
@@ -64,7 +65,7 @@ export function Closet({ stage, onClose }: { stage: RoomStage; onClose: () => vo
   const put = (it: Item) => { stage.wearItem(it); setAuto(false); setLook(stage.currentLook) }
   const shuffle = () => {
     const pick = (c: Cat) => { const l = ITEMS.filter((i) => i.cat === c); return l[Math.floor(Math.random() * l.length)] }
-    for (const c of ['top', 'skirt', 'head', 'neck', 'face', 'ears'] as Cat[]) stage.wearItem(pick(c))
+    for (const c of ['top', 'skirt', 'head', 'neck', 'face', 'ears', 'back'] as Cat[]) stage.wearItem(pick(c))
     setAuto(false); setLook(stage.currentLook)
   }
   const follow = () => { stage.setLook(null); setAuto(true); setLook(stage.currentLook) }

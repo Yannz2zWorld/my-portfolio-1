@@ -162,6 +162,9 @@ async function fetchGlb(url: string) {
   return res.arrayBuffer()
 }
 
+/** solid things the camera may not pass through: house boxes and upright posts (tree trunks, lamps) */
+export const colliders = { boxes: [] as THREE.Box3[], posts: [] as { x: number; z: number; r: number; h: number }[] }
+
 /** resolves once the trees, houses and street are in the scene (or failed to load) */
 export let worldReady: Promise<void> = Promise.resolve()
 function loadWorld(scene: THREE.Scene, time: { value: number }) {
@@ -219,6 +222,18 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
   const put = (name: string, list: THREE.Matrix4[], shadow = true) => {
     const a = assets[name]
     if (!a || !list.length) return
+    // remember what is solid
+    if (name.startsWith('House')) {
+      for (const M of list) {
+        const bb = new THREE.Box3()
+        for (const { geo, local } of a.meshes) { geo.computeBoundingBox(); bb.union(geo.boundingBox!.clone().applyMatrix4(M.clone().multiply(local))) }
+        colliders.boxes.push(bb)
+      }
+    } else if (name.startsWith('Pine') && name !== 'Pine_Far') {
+      for (const M of list) { const p = new THREE.Vector3().setFromMatrixPosition(M); const sc = new THREE.Vector3().setFromMatrixScale(M).x; colliders.posts.push({ x: p.x, z: p.z, r: 0.45 * sc, h: 14 * sc }) }
+    } else if (name === 'Lamp') {
+      for (const M of list) { const p = new THREE.Vector3().setFromMatrixPosition(M); colliders.posts.push({ x: p.x, z: p.z, r: 0.14, h: 4.2 }) }
+    }
     for (const { geo, mat, local } of a.meshes) {
       // bushes are full enough on their own; their dark core only shows as a hard shape
       if (name.startsWith('Bush') && mat.name === 'NeedleCore') continue

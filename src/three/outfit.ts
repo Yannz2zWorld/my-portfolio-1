@@ -29,6 +29,8 @@ export class Outfit {
   private cheeks: THREE.Mesh[] = []
 
   private fit: BodyFit
+  skullLocal?: THREE.Vector3
+  skullR = new THREE.Vector3(0.1, 0.1, 0.1)
   cur?: LookSet
   private old?: LookSet
   private curK = 0; private curV = 0; private oldK = 0
@@ -199,6 +201,12 @@ export class Outfit {
       for (const p of cpts) if (Math.abs(p.y - y) < 0.01 && Math.abs(p.x - C.x) < 0.025) { z = found ? Math.max(z, p.z) : p.z; found = true }
       return z
     }
+    const backZ = (y: number) => {
+      let z = collarC.z - collarR.y
+      let found = false
+      for (const p of cpts) if (Math.abs(p.y - y) < 0.012 && Math.abs(p.x - C.x) < 0.03) { z = found ? Math.min(z, p.z) : p.z; found = true }
+      return z
+    }
     // the outside of the hair round the top of her head, so bands and flowers sit on it, not in it
     const shellC = new THREE.Vector3(C.x, fp.top - 0.072, C.z)
     const AZ = 24, EL = 8
@@ -233,8 +241,23 @@ export class Outfit {
       const g = (a: number, e: number) => hr[Math.min(EL - 1, e) * AZ + (((a % AZ) + AZ) % AZ)] || 0.12
       return (g(a0, e0) * (1 - ua) + g(a0 + 1, e0) * ua) * (1 - ue) + (g(a0, e0 + 1) * (1 - ua) + g(a0 + 1, e0 + 1) * ua) * ue
     }
+    // the skull (upper face mesh as an ellipsoid): hair pressed under a hat never goes inside it
+    // centred on the head, as wide as the temples, as tall as the crown, as far forward as the forehead
+    // (taken above the brows, so the nose does not count)
+    const skullC = shellC.clone()
+    let rx = 0.08, ry = 0.06, rz = 0.08
+    for (const p of pts) {
+      if (p.y > eyeY) rx = Math.max(rx, Math.abs(p.x - skullC.x))
+      if (p.y > eyeY + 0.02) rz = Math.max(rz, p.z - skullC.z)
+      ry = Math.max(ry, p.y - skullC.y)
+    }
+    const skullR = new THREE.Vector3(rx, ry, rz)
+    if (this.bones.head) this.skullLocal = this.bones.head.worldToLocal(skullC.clone())
+    this.skullR = skullR
+    const bindInv = new Map<THREE.Object3D, THREE.Matrix4>()
+    for (const b of Object.values(this.bones)) { b.updateMatrixWorld(true); bindInv.set(b, b.matrixWorld.clone().invert()) }
     return {
-      shellC, rh: 0.122, rv: 0.14, hairR, collarAt,
+      shellC, rh: 0.122, rv: 0.14, hairR, collarAt, bindInv, backZ,
       eyeY, eyeZ, eyeX: 0.036,
       earY: eyeY - 0.025, earX: earX + 0.004, earZ: C.z - 0.005,
       collarC, collarR, chestZ, cx: C.x,
