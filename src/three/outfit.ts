@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { LookSet, LOOKS, type BodyFit, type Look } from './wardrobe'
+import { LookSet, LOOKS, mannequin, type BodyFit, type Look } from './wardrobe'
 
 /*
   Her outfit: dresses her in a look from the wardrobe (see wardrobe.ts), measuring her once so every
@@ -239,6 +239,14 @@ export class Outfit {
       earY: eyeY - 0.025, earX: earX + 0.004, earZ: C.z - 0.005,
       collarC, collarR, chestZ, cx: C.x,
     }
+  }
+
+  /** a look's pieces on a dress form, in another scene, for a catalogue picture */
+  showcase(look: Look, scene: THREE.Scene, parts: { head: boolean; top: boolean; skirt: boolean }) {
+    const set = new LookSet(look, this.fit, this.ramp, this.lit, this.bones, scene, true)
+    const form = mannequin(this.fit, look, this.ramp, parts)
+    scene.add(form)
+    return { set, form, fit: this.fit }
   }
 
   /** build a look's pieces without wearing them (tiny, for compiling their shaders) */

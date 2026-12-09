@@ -28,7 +28,10 @@ export interface Look {
   head: Head; headCol: string; headAcc: string
   neck: Neck; neckCol: string
   face: Face
+  faceCol?: string // frame colour (glasses) or lens tint (sunglasses)
   ears: boolean
+  earStyle?: 'drop' | 'hoop' | 'stud'
+  earCol?: string
   metal: string
 }
 
@@ -104,6 +107,114 @@ export function lookFor(mood: string, avoid = -1) {
     return true
   })
   return pool[Math.floor(Math.random() * pool.length)] ?? LOOKS[0]
+}
+
+/* ------------------------------------------------------------------ the item catalogue (avatar editor) */
+
+export type Cat = 'set' | 'head' | 'top' | 'skirt' | 'neck' | 'face' | 'ears'
+export interface Item { key: string; cat: Cat; name: string; patch: Partial<Look> }
+
+const HEAD_NAME: Record<Head, string> = {
+  none: 'Tanpa', beanie: 'Kupluk Rajut', sunhat: 'Topi Jerami', boater: 'Topi Boater', beret: 'Beret', cap: 'Topi Bisbol',
+  bucket: 'Bucket Hat', headband: 'Bando', catband: 'Bando Telinga Kucing', flowers: 'Mahkota Bunga', bow: 'Pita Besar',
+  clips: 'Jepit Rambut', tiara: 'Tiara', earmuffs: 'Penutup Telinga',
+}
+const NECK_NAME: Record<Neck, string> = { none: 'Tanpa', scarf: 'Syal Rajut', ribbon: 'Pita Kerah', pendant: 'Kalung Liontin', pearls: 'Kalung Mutiara', brooch: 'Bros Permata' }
+export const PAT_NAME = ['Polos', 'Garis', 'Gingham', 'Polkadot', 'Kotak', 'Aksen Kerah']
+
+export const ITEMS: Item[] = []
+{
+  const pick = (n: number) => THEMES.filter((_, i) => i % Math.ceil(THEMES.length / n) === 0).slice(0, n)
+  ITEMS.push({ key: 'head-none', cat: 'head', name: 'Tanpa aksesoris', patch: { head: 'none' } })
+  for (const h of HEADS.filter((x) => x !== 'none'))
+    for (const th of pick(4)) ITEMS.push({ key: `head-${h}-${th.name}`, cat: 'head', name: `${HEAD_NAME[h]} ${th.name}`, patch: { head: h, headCol: th.a, headAcc: th.b, neckCol: th.a, metal: th.metal } })
+  for (let pat = 0; pat < 6; pat++)
+    for (const th of pick(10)) ITEMS.push({ key: `top-${pat}-${th.name}`, cat: 'top', name: `Blus ${PAT_NAME[pat]} ${th.name}`, patch: { top: pat === 0 ? th.b : th.top, topAcc: th.topAcc, topPat: pat as Pat } })
+  for (const th of pick(8)) ITEMS.push({ key: `top-full-${th.name}`, cat: 'top', name: `Blus Warna ${th.name}`, patch: { top: th.a, topAcc: th.b, topPat: 5 } })
+  for (let pat = 0; pat < 5; pat++)
+    for (const th of pick(10)) ITEMS.push({ key: `skirt-${pat}-${th.name}`, cat: 'skirt', name: `Rok ${PAT_NAME[pat]} ${th.name}`, patch: { skirt: th.skirt, skirtAcc: th.skirtAcc, skirtPat: pat as Pat } })
+  ITEMS.push({ key: 'neck-none', cat: 'neck', name: 'Tanpa aksesoris', patch: { neck: 'none' } })
+  for (const n of NECKS.filter((x) => x !== 'none'))
+    for (const th of pick(5)) ITEMS.push({ key: `neck-${n}-${th.name}`, cat: 'neck', name: `${NECK_NAME[n]} ${th.name}`, patch: { neck: n, neckCol: th.a, metal: th.metal } })
+  ITEMS.push({ key: 'face-none', cat: 'face', name: 'Tanpa kacamata', patch: { face: 'none' } })
+  for (const [c, nm] of [['#d8b26a', 'Emas'], ['#cfd6de', 'Perak'], ['#2b2b30', 'Hitam'], ['#9a5b3a', 'Tembaga'], ['#c9566a', 'Mawar']] as const)
+    ITEMS.push({ key: `face-round-${nm}`, cat: 'face', name: `Kacamata Bulat ${nm}`, patch: { face: 'round', faceCol: c } })
+  for (const [c, nm] of [['#1b1f28', 'Gelap'], ['#3a2618', 'Cokelat'], ['#1f3550', 'Biru'], ['#4a1f2c', 'Merah Anggur']] as const)
+    ITEMS.push({ key: `face-sun-${nm}`, cat: 'face', name: `Kacamata Hitam ${nm}`, patch: { face: 'sun', faceCol: c } })
+  ITEMS.push({ key: 'ears-none', cat: 'ears', name: 'Tanpa anting', patch: { ears: false } })
+  for (const st of ['drop', 'hoop', 'stud'] as const)
+    for (const [m, g, nm] of [['#d8b26a', '#c9566a', 'Emas Mawar'], ['#cfd6de', '#5aa1d6', 'Perak Biru'], ['#d8b26a', '#2f9a8e', 'Emas Tosca'], ['#cfd6de', '#f4efe6', 'Perak Mutiara']] as const)
+      ITEMS.push({ key: `ears-${st}-${nm}`, cat: 'ears', name: `Anting ${st === 'drop' ? 'Tetes' : st === 'hoop' ? 'Lingkar' : 'Tusuk'} ${nm}`, patch: { ears: true, earStyle: st, metal: m, earCol: g } })
+}
+export const SETS: Item[] = LOOKS.map((l) => ({ key: `set-${l.id}`, cat: 'set' as Cat, name: l.name, patch: {} }))
+/** is this item part of the look she is wearing? */
+export function wearing(look: Look, it: Item) {
+  return Object.entries(it.patch).every(([k, v]) => (look as unknown as Record<string, unknown>)[k] === v)
+}
+
+/** a flat swatch of a cloth pattern, the same patterns her clothes use */
+export function patternTex(base: string, acc: string, pat: number) {
+  return canvasTex(256, 256, (g) => {
+    g.fillStyle = base; g.fillRect(0, 0, 256, 256)
+    g.fillStyle = acc; g.strokeStyle = acc
+    if (pat === 1) for (let y = 0; y < 256; y += 32) g.fillRect(0, y + 20, 256, 12)
+    if (pat === 2) { g.globalAlpha = 0.5; for (let y = 0; y < 256; y += 32) g.fillRect(0, y, 256, 16); for (let x = 0; x < 256; x += 32) g.fillRect(x, 0, 16, 256); g.globalAlpha = 1 }
+    if (pat === 3) for (let y = 0; y < 256; y += 26) for (let x = 0; x < 256; x += 26) { g.beginPath(); g.arc(x + 13, y + 13, 5, 0, Math.PI * 2); g.fill() }
+    if (pat === 4) { g.globalAlpha = 0.75; for (let y = 0; y < 256; y += 64) g.fillRect(0, y + 50, 256, 10); for (let x = 0; x < 256; x += 64) g.fillRect(x + 50, 0, 10, 256); g.globalAlpha = 0.5; for (let y = 0; y < 256; y += 64) g.fillRect(0, y + 20, 256, 3); for (let x = 0; x < 256; x += 64) g.fillRect(x + 20, 0, 3, 256); g.globalAlpha = 1 }
+    if (pat === 5) { g.fillRect(0, 0, 256, 34) }
+  }, [3, 3])
+}
+
+/** a soft grey dress form with her proportions, for showing items in the catalogue */
+export function mannequin(F: BodyFit, look: Look, ramp: THREE.Texture, parts: { head: boolean; top: boolean; skirt: boolean }) {
+  const g = new THREE.Group()
+  const skin = new THREE.MeshToonMaterial({ gradientMap: ramp, color: '#d9d6d2' })
+  const C = F.collarC
+  if (parts.head) {
+    // a wig-head: as big as her head with her hair on it, so hats and bands sit as they do on her
+    const hairM = new THREE.MeshToonMaterial({ gradientMap: ramp, color: '#c9c7cc' })
+    const head = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), skin)
+    head.scale.set(F.rh * 0.8, F.rv * 0.8, F.rh * 0.86)
+    head.position.copy(F.shellC).add(new THREE.Vector3(0, -0.03, 0.004))
+    const wig = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24, 0, Math.PI * 2, 0, Math.PI * 0.56), hairM)
+    const hs = (x: number, y: number, z: number) => F.hairR(new THREE.Vector3(x, y, z))
+    wig.scale.set(Math.min(hs(1, 0.2, 0), 0.16) - 0.004, Math.min(hs(0, 1, -0.25), 0.17) - 0.006, Math.min(hs(0, 0.25, 1), 0.16) - 0.006)
+    wig.position.copy(F.shellC)
+    g.add(wig)
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.042, F.shellC.y - C.y, 16), skin)
+    neck.position.set(C.x, (F.shellC.y + C.y) / 2 - 0.03, C.z)
+    g.add(head, neck)
+  }
+  if (parts.top || parts.head) {
+    const tex = patternTex(look.top, look.topAcc, look.topPat)
+    const m = new THREE.MeshToonMaterial({ gradientMap: ramp, map: parts.top ? tex : null, color: parts.top ? '#ffffff' : '#cfccc8' })
+    const prof = [new THREE.Vector2(0.001, 0.02), new THREE.Vector2(0.06, 0.018), new THREE.Vector2(0.15, -0.02), new THREE.Vector2(0.165, -0.1), new THREE.Vector2(0.14, -0.22), new THREE.Vector2(0.12, -0.33), new THREE.Vector2(0.001, -0.33)]
+    const torso = new THREE.Mesh(new THREE.LatheGeometry(prof, 48), m)
+    torso.scale.set(1, 1, 0.72)
+    torso.position.set(C.x, C.y - 0.02, C.z)
+    g.add(torso)
+  }
+  if (parts.skirt) {
+    const tex = patternTex(look.skirt, look.skirtAcc, look.skirtPat)
+    const m = new THREE.MeshToonMaterial({ gradientMap: ramp, map: tex })
+    const prof: THREE.Vector2[] = []
+    for (let i = 0; i <= 10; i++) prof.push(new THREE.Vector2(0.12 + Math.pow(i / 10, 1.3) * 0.13, -i * 0.032))
+    const geo = new THREE.LatheGeometry(prof, 96)
+    // pleats
+    const pos = geo.getAttribute('position')
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), y = pos.getY(i)
+      const a = Math.atan2(z, x), r = Math.hypot(x, z)
+      const k = 1 + 0.05 * Math.sin(a * 24) * (-y / 0.32)
+      pos.setXYZ(i, Math.cos(a) * r * k, y, Math.sin(a) * r * k)
+    }
+    geo.computeVertexNormals()
+    const sk = new THREE.Mesh(geo, m)
+    sk.scale.set(1, 1, 0.8)
+    sk.position.set(C.x, C.y - 0.35, C.z)
+    g.add(sk)
+  }
+  return g
 }
 
 /* ------------------------------------------------------------------ materials */
@@ -220,6 +331,7 @@ export class LookSet {
     private lit: Lit,
     private bones: Record<string, THREE.Bone>,
     scene: THREE.Scene,
+    private previewOnly = false,
   ) {
     scene.add(this.group)
     this.buildHead()
@@ -290,7 +402,7 @@ export class LookSet {
   private place(o: THREE.Object3D, bone?: THREE.Bone) {
     this.group.add(o)
     o.updateMatrixWorld(true)
-    bone?.attach(o)
+    if (!this.previewOnly) bone?.attach(o)
     o.userData.base = o.scale.clone()
     this.rootsList.push(o)
   }
@@ -626,9 +738,9 @@ export class LookSet {
     const L = this.look, F = this.F
     if (L.face === 'none') return
     const g = new THREE.Group()
-    const frameM = this.shiny(L.face === 'sun' ? '#1d1d22' : L.metal, 0.3, L.face === 'sun' ? 0.2 : 0.85)
+    const frameM = this.shiny(L.face === 'sun' ? '#1d1d22' : L.faceCol ?? L.metal, 0.3, L.face === 'sun' ? 0.2 : 0.85)
     const lensM = new THREE.MeshPhysicalMaterial({
-      color: L.face === 'sun' ? '#1b1f28' : '#ffffff', transparent: true, opacity: L.face === 'sun' ? 0.82 : 0.12,
+      color: L.face === 'sun' ? L.faceCol ?? '#1b1f28' : '#ffffff', transparent: true, opacity: L.face === 'sun' ? 0.82 : 0.12,
       roughness: 0.05, metalness: 0, envMapIntensity: 1.5, depthWrite: false,
     })
     ;(lensM as unknown as { __snow: boolean }).__snow = true
@@ -662,10 +774,21 @@ export class LookSet {
     for (const sd of [-1, 1]) {
       const piv = new THREE.Group()
       piv.position.set(F.cx + sd * F.earX, F.earY - 0.012, F.earZ)
-      const hook = this.mesh(new THREE.TorusGeometry(0.003, 0.0008, 6, 12), this.shiny(L.metal), 0)
-      const drop = this.mesh(new THREE.SphereGeometry(0.0045, 10, 8), this.shiny(L.neckCol, 0.06, 0.3), 0)
-      drop.scale.set(0.8, 1.3, 0.8); drop.position.y = -0.01
-      piv.add(hook, drop)
+      const style = L.earStyle ?? 'drop'
+      const gemC = L.earCol ?? L.neckCol
+      if (style === 'hoop') {
+        const hoop = this.mesh(new THREE.TorusGeometry(0.009, 0.0011, 8, 28), this.shiny(L.metal), 0)
+        hoop.position.y = -0.009; hoop.rotation.y = Math.PI / 2
+        piv.add(hoop)
+      } else if (style === 'stud') {
+        const st = this.mesh(new THREE.OctahedronGeometry(0.0042, 1), this.shiny(gemC, 0.05, 0.3), 0)
+        piv.add(st)
+      } else {
+        const hook = this.mesh(new THREE.TorusGeometry(0.003, 0.0008, 6, 12), this.shiny(L.metal), 0)
+        const drop = this.mesh(new THREE.SphereGeometry(0.0045, 10, 8), this.shiny(gemC, 0.06, 0.3), 0)
+        drop.scale.set(0.8, 1.3, 0.8); drop.position.y = -0.01
+        piv.add(hook, drop)
+      }
       this.place(piv, this.bones.head)
       this.dangles.push(new Dangle(piv, 2.0, 0.35))
     }

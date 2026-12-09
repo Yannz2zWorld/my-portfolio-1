@@ -8,7 +8,7 @@ import { buildWindFx, stepWind, windS, windBase, windDir } from './wind'
 import { atmos, setMood, stepAtmos, snapAtmos, flashBegan, auto, startMood, autoStep, type Mood } from './atmos'
 import { buildSnow, snowify } from './snow'
 import { Outfit } from './outfit'
-import { LOOKS, lookFor, type Look } from './wardrobe'
+import { LOOKS, lookFor, type Item, type Look } from './wardrobe'
 import { buildStreetReflection, FAR_LAYER, FOREST_LAYER } from './reflect'
 const ROOM_LAYER = 3
 import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill, wetU } from './rain'
@@ -176,6 +176,117 @@ export class RoomStage {
       this.composer.render()
       for (const s of sets) s.dispose()
     } catch (e) { console.warn(e) }
+  }
+
+  /* ---------------------------------------------------------------- avatar editor */
+
+  private closet = false
+  private closetPrev: CamMode = 'window'
+  private closetSide: 'bottom' | 'right' = 'bottom'
+  private customN = 0
+  /** open or close the avatar editor: the camera comes round in front of her and she can be turned
+      with a drag; the picture is shifted so she stays clear of the panel */
+  setCloset(on: boolean, side: 'bottom' | 'right' = 'bottom') {
+    if (on === this.closet) return
+    this.closet = on
+    this.closetSide = side
+    if (on) {
+      this.closetPrev = this.mode
+      this.setMode('orbit')
+      const c = this.controls
+      c.autoRotate = false
+      c.target.set(0, side === 'bottom' ? 1.26 : 1.2, 0.06)
+      c.minDistance = 0.55; c.maxDistance = 3.2
+      if (side === 'bottom') this.camera.position.set(0.48, 1.42, 2.15)
+      else this.camera.position.set(0.4, 1.3, 1.65)
+      c.update()
+    } else {
+      this.camera.clearViewOffset()
+      this.setMode(this.closetPrev)
+    }
+    this.resize()
+  }
+  /** put on one catalogue item (or a whole set) */
+  wearItem(it: Item) {
+    if (!this.outfit) return
+    this.lookAuto = false
+    if (it.cat === 'set') { const id = +it.key.slice(4); if (LOOKS[id]) this.applyLook(LOOKS[id]); return }
+    const base = this.outfit.look
+    this.applyLook({ ...base, ...it.patch, id: 1000 + ++this.customN, name: 'Gaya sendiri' })
+  }
+  get currentLook() { return this.outfit?.look ?? LOOKS[0] }
+
+  /* catalogue pictures: each item rendered in 3D on a dress form, one per frame, while the editor is open */
+  private thumbScene?: THREE.Scene
+  private thumbCam = new THREE.PerspectiveCamera(26, 1, 0.01, 10)
+  private thumbRT?: THREE.WebGLRenderTarget
+  private thumbQ: { it: Item; res: (url: string) => void }[] = []
+  private thumbCache = new Map<string, Promise<string>>()
+  thumb(it: Item): Promise<string> {
+    const hit = this.thumbCache.get(it.key)
+    if (hit) return hit
+    const p = new Promise<string>((res) => this.thumbQ.push({ it, res }))
+    this.thumbCache.set(it.key, p)
+    return p
+  }
+  private renderThumb() {
+    const job = this.thumbQ.shift()
+    if (!job || !this.outfit) return
+    const { it } = job
+    if (!this.thumbScene) {
+      const sc = new THREE.Scene()
+      sc.add(new THREE.HemisphereLight('#ffffff', '#8a8e99', 1.6))
+      const d = new THREE.DirectionalLight('#ffffff', 2.4); d.position.set(1.2, 2, 2.4); sc.add(d)
+      const r = new THREE.DirectionalLight('#cfe0ff', 1.2); r.position.set(-2, 1, -1.5); sc.add(r)
+      sc.environment = this.scene.environment
+      this.thumbScene = sc
+      const S = isMobile ? 160 : 224
+      this.thumbRT = new THREE.WebGLRenderTarget(S, S, { samples: isMobile ? 0 : 4 })
+    }
+    const sc = this.thumbScene
+    // the look to show: the item alone on the form (a set shows everything)
+    const cur = this.outfit.look
+    const blank: Partial<Look> = { head: 'none', neck: 'none', face: 'none', ears: false }
+    const look: Look = it.cat === 'set' ? LOOKS[+it.key.slice(4)] : { ...cur, ...blank, ...it.patch }
+    const parts = { head: it.cat !== 'top' && it.cat !== 'skirt', top: it.cat === 'top' || it.cat === 'set', skirt: it.cat === 'skirt' || it.cat === 'set' }
+    const { set, form, fit } = this.outfit.showcase(look, sc, parts)
+    // frame it
+    const box = new THREE.Box3()
+    if (it.cat === 'top' || it.cat === 'skirt' || it.cat === 'set') box.setFromObject(form)
+    else {
+      box.setFromObject(set.group)
+      if (box.isEmpty() || it.cat === 'face' || it.cat === 'ears') box.setFromCenterAndSize(fit.shellC.clone().add(new THREE.Vector3(0, -0.02, 0.02)), new THREE.Vector3(0.26, 0.26, 0.26))
+      if (it.cat === 'neck') box.union(new THREE.Box3().setFromCenterAndSize(fit.collarC, new THREE.Vector3(0.24, 0.12, 0.24)))
+    }
+    const c = box.getCenter(new THREE.Vector3())
+    const r = box.getSize(new THREE.Vector3()).length() * 0.5
+    const dir = new THREE.Vector3(0.42, 0.18, 1).normalize()
+    this.thumbCam.position.copy(c).addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(13)) * 1.02)
+    this.thumbCam.lookAt(c)
+    this.thumbCam.updateMatrixWorld()
+    const rd = this.renderer
+    const prevT = rd.getRenderTarget(), prevC = rd.getClearColor(new THREE.Color()), prevA = rd.getClearAlpha()
+    rd.setRenderTarget(this.thumbRT!)
+    rd.setClearColor(0x000000, 0); rd.clear()
+    rd.render(sc, this.thumbCam)
+    const S = this.thumbRT!.width
+    const px = new Uint8Array(S * S * 4)
+    rd.readRenderTargetPixels(this.thumbRT!, 0, 0, S, S, px)
+    rd.setRenderTarget(prevT); rd.setClearColor(prevC, prevA)
+    set.dispose(); form.removeFromParent()
+    form.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); const mt = m.material as THREE.MeshToonMaterial; mt.map?.dispose(); mt.dispose() } })
+    // linear light to screen colour, flipped right way up
+    const cv = document.createElement('canvas'); cv.width = cv.height = S
+    const g = cv.getContext('2d')!
+    const img = g.createImageData(S, S)
+    const lut = new Uint8ClampedArray(256)
+    for (let i = 0; i < 256; i++) { const l = i / 255; const t = 1 - Math.exp(-l * 1.25); lut[i] = Math.round(Math.pow(t, 1 / 2.2) * 255) }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const si = ((S - 1 - y) * S + x) * 4, di = (y * S + x) * 4
+      img.data[di] = lut[px[si]]; img.data[di + 1] = lut[px[si + 1]]; img.data[di + 2] = lut[px[si + 2]]; img.data[di + 3] = px[si + 3]
+    }
+    g.putImageData(img, 0, 0)
+    job.res(cv.toDataURL('image/png'))
   }
 
   /** wardrobe: wear look `id`, or null to let the weather choose */
@@ -1585,6 +1696,10 @@ export class RoomStage {
       this.grade.uniforms.uRes.value.set(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio())
     }
     this.camera.aspect = w / h
+    if (this.closet) {
+      if (this.closetSide === 'bottom') this.camera.setViewOffset(w, h, 0, h * 0.28, w, h)
+      else this.camera.setViewOffset(w, h, w * 0.17, 0, w, h)
+    }
     // keep her and the window in frame on narrow screens
     const portrait = w / h < 0.9
     this.camera.fov = portrait ? 40 : 32
@@ -1687,7 +1802,7 @@ export class RoomStage {
       this.camera.position.set(this.pointerS.x * 0.14, 1.34 + this.pointerS.y * 0.05 + (1 - glide) * 0.22, dist)
       this.camera.lookAt(this.pointerS.x * 0.04, portrait ? 1.13 : 1.17, 0)
     } else {
-      if (this.mode === 'orbit' && !this.controls.autoRotate && this.time.value - this.lastInteract > 4) this.controls.autoRotate = true
+      if (this.mode === 'orbit' && !this.closet && !this.controls.autoRotate && this.time.value - this.lastInteract > 4) this.controls.autoRotate = true
       if (this.mode === 'free' && (this.keys.size || this.move.lengthSq() > 0)) {
         // WASD / arrows fly the camera and its target together; Q/E go down/up
         const fwd = new THREE.Vector3()
@@ -1746,6 +1861,8 @@ export class RoomStage {
     this.frameNo++
     this.renderer.shadowMap.needsUpdate = this.frameNo % this.shadowEvery === 0
     this.composer.render()
+    // catalogue pictures, one per frame, after the frame itself (never more than ~2 ms of work)
+    if (this.thumbQ.length) { this.renderThumb(); if (!isMobile) this.renderThumb() }
   }
 
   start() {
