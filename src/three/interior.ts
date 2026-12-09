@@ -34,24 +34,36 @@ const woodTex = () =>
   })
 
 const floorTex = () => {
+  // honey oak boards: warm yellow-brown, each board its own shade, long grain, soft knots
   const t = canvasTex(1024, 1024, (g) => {
     const plank = 128
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 3; c++) {
-        const off = (r % 2) * 170
+        const off = (r % 2) * 170 + (r % 3) * 60
         const x = c * 512 - off
-        const tone = 0.8 + Math.random() * 0.3
-        g.fillStyle = `rgb(${Math.round(86 * tone)},${Math.round(64 * tone)},${Math.round(48 * tone)})`
+        const tone = 0.86 + Math.random() * 0.22
+        g.fillStyle = `rgb(${Math.round(198 * tone)},${Math.round(146 * tone)},${Math.round(84 * tone)})`
         g.fillRect(x, r * plank, 512, plank)
-        for (let k = 0; k < 14; k++) {
-          g.strokeStyle = `rgba(30,20,14,${0.08 + Math.random() * 0.12})`
-          g.lineWidth = 1 + Math.random() * 2
-          const yy = r * plank + Math.random() * plank
-          g.beginPath(); g.moveTo(x, yy); g.bezierCurveTo(x + 170, yy + 6, x + 340, yy - 6, x + 512, yy); g.stroke()
+        // a gentle light-to-dark sweep along the board
+        const sweep = g.createLinearGradient(x, 0, x + 512, 0)
+        sweep.addColorStop(0, 'rgba(255,225,170,0.10)'); sweep.addColorStop(0.5, 'rgba(120,70,30,0.08)'); sweep.addColorStop(1, 'rgba(255,225,170,0.06)')
+        g.fillStyle = sweep; g.fillRect(x, r * plank, 512, plank)
+        for (let k = 0; k < 22; k++) {
+          g.strokeStyle = `rgba(${110 + Math.random() * 30},${62 + Math.random() * 20},${26},${0.1 + Math.random() * 0.16})`
+          g.lineWidth = 0.8 + Math.random() * 1.8
+          const yy = r * plank + 6 + Math.random() * (plank - 12)
+          const w = (Math.random() - 0.5) * 10
+          g.beginPath(); g.moveTo(x, yy); g.bezierCurveTo(x + 170, yy + w, x + 340, yy - w, x + 512, yy + w * 0.3); g.stroke()
         }
-        g.fillStyle = 'rgba(20,14,10,0.6)'; g.fillRect(x, r * plank, 2, plank)
+        if (Math.random() < 0.35) {
+          const kx = x + 60 + Math.random() * 390, ky = r * plank + 30 + Math.random() * 68
+          const kg = g.createRadialGradient(kx, ky, 0, kx, ky, 12)
+          kg.addColorStop(0, 'rgba(90,50,20,0.55)'); kg.addColorStop(1, 'rgba(90,50,20,0)')
+          g.fillStyle = kg; g.beginPath(); g.ellipse(kx, ky, 16, 7, 0, 0, Math.PI * 2); g.fill()
+        }
+        g.fillStyle = 'rgba(70,40,18,0.55)'; g.fillRect(x, r * plank, 2, plank)
       }
-      g.fillStyle = 'rgba(20,14,10,0.7)'; g.fillRect(0, r * plank, 1024, 2)
+      g.fillStyle = 'rgba(70,40,18,0.6)'; g.fillRect(0, r * plank, 1024, 2)
     }
   })
   t.wrapS = t.wrapT = THREE.RepeatWrapping
@@ -147,7 +159,7 @@ const photoTex = (seed: number) =>
 
 export function buildInterior(scene: THREE.Scene, winW = 0.78, sillY = 0.9, winTop = 2.28) {
   const mats = {
-    floor: new THREE.MeshStandardMaterial({ map: floorTex(), roughness: 0.55, envMapIntensity: 0.25 }),
+    floor: new THREE.MeshStandardMaterial({ map: floorTex(), roughness: 0.48, envMapIntensity: 0.3 }),
     wood: new THREE.MeshStandardMaterial({ map: woodTex(), roughness: 0.6, envMapIntensity: 0.2 }),
     white: new THREE.MeshStandardMaterial({ color: '#f1f0ec', roughness: 0.6, envMapIntensity: 0.15 }),
     fabric: new THREE.MeshStandardMaterial({ color: '#d9d8d4', roughness: 0.95, envMapIntensity: 0.1 }),
@@ -169,7 +181,7 @@ export function buildInterior(scene: THREE.Scene, winW = 0.78, sillY = 0.9, winT
   // floorboards over the plain floor
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(2 * W, BACK - Z0), mats.floor)
   floor.rotation.x = -Math.PI / 2
-  floor.position.set(0, 0.002, (Z0 + BACK) / 2)
+  floor.position.set(0, 0.012, (Z0 + BACK) / 2)
   floor.receiveShadow = true
   g.add(floor)
   // back wall with a door
@@ -182,7 +194,7 @@ export function buildInterior(scene: THREE.Scene, winW = 0.78, sillY = 0.9, winT
 
   // rug
   const rug = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.012, 48), mats.rug)
-  rug.position.set(-0.2, 0.008, 3.2); rug.receiveShadow = true
+  rug.position.set(-0.2, 0.019, 3.2); rug.receiveShadow = true
   g.add(rug)
 
   // desk on the left wall, with a laptop showing code, a lamp, a mug, a chair
@@ -341,7 +353,7 @@ export function buildInterior(scene: THREE.Scene, winW = 0.78, sillY = 0.9, winT
   /* ---- more of a home ---- */
   // patterned rug over the plain one
   const rugTop = new THREE.Mesh(new THREE.CircleGeometry(1.24, 48), new THREE.MeshStandardMaterial({ map: rugTex(), roughness: 1, envMapIntensity: 0.05 }))
-  rugTop.rotation.x = -Math.PI / 2; rugTop.position.set(-0.2, 0.016, 3.2); rugTop.receiveShadow = true; g.add(rugTop)
+  rugTop.rotation.x = -Math.PI / 2; rugTop.position.set(-0.2, 0.026, 3.2); rugTop.receiveShadow = true; g.add(rugTop)
   // blanket folded over the end of the bed, and a throw
   box(1.94, 0.05, 0.9, new THREE.MeshStandardMaterial({ color: '#6e7f95', roughness: 0.95 }), bx, 0.585, bz + 0.62)
   box(1.96, 0.06, 0.2, new THREE.MeshStandardMaterial({ color: '#5c6b80', roughness: 0.95 }), bx, 0.62, bz + 1.0)

@@ -218,7 +218,7 @@ export class RoomStage {
   constructor(private canvas: HTMLCanvasElement, private opts: RoomOptions = {}) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
     const coarse = window.matchMedia('(pointer: coarse)').matches
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2))
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.75 : 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault()
@@ -565,7 +565,7 @@ export class RoomStage {
           // the face keeps clean anime shading; everything else takes the night's shadows
           m.receiveShadow = true
           if (mat.map) {
-            mat.map.anisotropy = 8
+            mat.map.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
             mat.emissiveMap = mat.map
             mat.emissive = new THREE.Color(1, 1, 1)
             // less self-light than before, so the room, the moon and the lamps can actually be seen on her
@@ -585,6 +585,7 @@ export class RoomStage {
           }
           if (name === 'Hair' || name === '头发') { this.windHair(mat); this.hairMesh = m }
           if (name === '黑衣袖') { this.costume = m as THREE.SkinnedMesh; this.sleeveCut(mat) }
+          if (name === 'Body') this.coatBody(mat)
           if (name === 'Face') {
             this.face = m
             this.blinkIdx = m.morphTargetDictionary?.blink ?? -1
@@ -779,6 +780,30 @@ export class RoomStage {
     mat.customProgramCacheKey = () => prevKey() + '|coat'
   }
 
+  /** Winter, on the body layer: white frills and cuffs of the blouse under the jacket would show as
+      white streaks through it, so near-white cloth above the waist takes the jacket colour too (skin stays). */
+  private coatBody(mat: THREE.Material) {
+    const prev = mat.onBeforeCompile.bind(mat)
+    const prevKey = mat.customProgramCacheKey.bind(mat)
+    mat.onBeforeCompile = (sh, r) => {
+      prev(sh, r)
+      sh.uniforms.uCoat = this.sleeveU.uCoat
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uCoat; varying vec3 vBodyW;')
+        .replace('#include <project_vertex>', 'vBodyW = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#include <project_vertex>')
+      const k = /* glsl */ `
+          vec3 tc = diffuseColor.rgb;
+          float sat = max(tc.r, max(tc.g, tc.b)) - min(tc.r, min(tc.g, tc.b));
+          float white = (1.0 - smoothstep(0.06, 0.12, sat)) * smoothstep(0.45, 0.6, dot(tc, vec3(0.333)));
+          float coatK = uCoat * smoothstep(0.855, 0.875, vBodyW.y) * white;
+          vec3 coatC = vec3(0.13, 0.16, 0.27) * (0.72 + 0.28 * sin(fract(vBodyW.y * 15.0) * 3.14159));`
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uCoat; varying vec3 vBodyW;')
+        .replace('#include <color_fragment>', `#include <color_fragment>\n{ ${k}\n diffuseColor.rgb = mix(diffuseColor.rgb, coatC, coatK); }`)
+    }
+    mat.customProgramCacheKey = () => prevKey() + '|coatbody'
+  }
+
   /** Hair: bend the strands away from the wind, more toward the tips. Done before skinning. */
   private windHair(mat: THREE.Material) {
     mat.onBeforeCompile = (sh) => {
@@ -818,7 +843,7 @@ export class RoomStage {
               float a = dot(d, uHatUp);
               vec3 rad = d - a * uHatUp;
               float e = length(vec2(length(rad) / uHatR.x, max(a, 0.0) / uHatR.y));
-              float region = smoothstep(-0.07, -0.01, a) * (1.0 - smoothstep(1.7, 2.4, e));
+              float region = smoothstep(-0.07, -0.01, a) * (1.0 - smoothstep(2.6, 3.4, e));
               float ne = e > 0.86 ? 0.86 + (e - 0.86) * 0.1 : e;
               float sc = e > 1e-4 ? ne / e : 1.0;
               vec3 dn = rad * sc + uHatUp * (a > 0.0 ? a * sc : a);
@@ -1333,12 +1358,18 @@ export class RoomStage {
       screens it steps back up. Each step is small, so it never visibly jumps. */
   private perf = { acc: 0, n: 0, level: 0, fast: 0, floor: 0 }
   private applyLevel(l: number) {
+    // order of sacrifice: the mirror first, then glow, then shadows; her sharpness (render resolution) last,
+    // and never below a crisp floor, so she always stays HD
     const dpr = window.devicePixelRatio
-    const ratio = [Math.min(dpr, isMobile ? 1.5 : 2), Math.min(dpr, 1.5), Math.min(dpr, 1.25), 1, 1, 0.85][l]
+    const top = Math.min(dpr, isMobile ? 1.75 : 2)
+    const floor = Math.min(dpr, isMobile ? 1.35 : 1.5)
+    const ratio = [top, top, top, top, top, (top + floor) / 2, floor][l]
     this.renderer.setPixelRatio(ratio)
     const r = this.refl
     if (r) {
-      const tiers: [number, number][] = isMobile ? [[0.5, 2], [0.4, 2], [0.33, 2], [0.25, 3], [0.25, 3], [0.2, 4]] : [[1, 1], [0.75, 1], [0.6, 1], [0.45, 2], [0.35, 2], [0.25, 3]]
+      const tiers: [number, number][] = isMobile
+        ? [[0.5, 2], [0.38, 2], [0.3, 3], [0.25, 3], [0.22, 4], [0.2, 4], [0.18, 4]]
+        : [[1, 1], [0.7, 1], [0.5, 2], [0.4, 2], [0.33, 3], [0.3, 3], [0.25, 3]]
       r.setQuality(...tiers[l])
     }
     this.bloom.enabled = l < 3 && !new URLSearchParams(location.search).has('nobloom')
@@ -1356,7 +1387,7 @@ export class RoomStage {
     if (p.acc < 1.5) return
     const avg = p.acc / p.n
     p.acc = 0; p.n = 0
-    if (avg > 1 / 54 && p.level < 5) {
+    if (avg > 1 / 54 && p.level < 6) {
       p.level++; p.fast = 0
       this.applyLevel(p.level)
     } else if (avg < 1 / 80 && p.level > 0) {

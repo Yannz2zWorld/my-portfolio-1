@@ -104,14 +104,14 @@ export class Outfit {
       const straw = toon(ramp, { map: strawTex(), color: '#ffffff' })
       lit(straw, 'Hat')
       straw.side = THREE.DoubleSide
-      const CR = 0.134, CH = 0.112 // crown radius and height: just over her head with the hair pressed in
+      const CR = 0.118, CH = 0.098 // crown radius and height: just over her head with the hair pressed in
       const crown = new THREE.Mesh(new THREE.LatheGeometry([
         new THREE.Vector2(CR, 0), new THREE.Vector2(CR * 0.988, CH * 0.25), new THREE.Vector2(CR * 0.93, CH * 0.57), new THREE.Vector2(CR * 0.8, CH * 0.81),
         new THREE.Vector2(CR * 0.54, CH * 0.96), new THREE.Vector2(0.0, CH),
       ], 48), straw)
       this.hatShape.summer = { rh: CR, rv: CH }
       const brimPts: THREE.Vector2[] = []
-      for (let i = 0; i <= 8; i++) { const r = CR - 0.002 + (i / 8) * 0.085; brimPts.push(new THREE.Vector2(r, -Math.pow(i / 8, 1.6) * 0.022)) }
+      for (let i = 0; i <= 8; i++) { const r = CR - 0.002 + (i / 8) * 0.072; brimPts.push(new THREE.Vector2(r, -Math.pow(i / 8, 1.6) * 0.022)) }
       const brim = new THREE.Mesh(new THREE.LatheGeometry(brimPts, 64), straw)
       const ribbonM = toon(ramp, { color: '#36477a' })
       lit(ribbonM, 'Ribbon')
@@ -129,8 +129,8 @@ export class Outfit {
       for (const m of [crown, brim]) { m.castShadow = true; outline(m, 0.003) }
       const hat = new THREE.Group()
       hat.add(crown, brim, ribbon, bow)
-      hat.position.set(C.x, fp.top - 0.05, C.z - 0.02)
-      hat.rotation.set(-0.16, 0, 0.06)
+      hat.position.set(C.x, fp.top - 0.048, C.z - 0.012)
+      hat.rotation.set(-0.13, 0, 0.05)
       this.summer.add(hat)
     }
 
@@ -138,22 +138,22 @@ export class Outfit {
     {
       const knit = toon(ramp, { map: knitTex('#8c2f3d', 'rgba(60,10,20,0.55)') })
       lit(knit, 'Beanie')
-      const BR = 0.132
+      const BR = 0.115
       const cap = new THREE.Mesh(new THREE.SphereGeometry(BR, 48, 24, 0, Math.PI * 2, 0, 1.7), knit)
-      cap.scale.set(1.03, 1.2, 1.06)
+      cap.scale.set(1.03, 1.2, 1.07)
       this.hatShape.winter = { rh: BR * 1.03, rv: BR * 1.2 }
       const cuffM = toon(ramp, { map: knitTex('#efe7da', 'rgba(150,130,110,0.5)') })
       lit(cuffM, 'Beanie')
-      const cuff = new THREE.Mesh(new THREE.TorusGeometry(BR * Math.sin(1.7) * 1.04, 0.011, 12, 64), cuffM)
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(BR * Math.sin(1.7) * 1.045, 0.0105, 12, 64), cuffM)
       cuff.rotation.x = Math.PI / 2
-      cuff.position.y = BR * Math.cos(1.7) * 1.2 + 0.006
-      const pom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.028, 3), cuffM)
-      pom.position.y = BR * 1.2 + 0.016
+      cuff.position.y = BR * Math.cos(1.7) * 1.2 + 0.005
+      const pom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.024, 3), cuffM)
+      pom.position.y = BR * 1.2 + 0.013
       for (const m of [cap, cuff, pom]) { m.castShadow = true; outline(m, 0.003) }
       const beanie = new THREE.Group()
       beanie.add(cap, cuff, pom)
-      beanie.position.set(C.x, fp.top - 0.075, C.z - 0.01)
-      beanie.rotation.set(-0.34, 0, -0.05)
+      beanie.position.set(C.x, fp.top - 0.072, C.z - 0.012)
+      beanie.rotation.set(-0.3, 0, -0.04)
             this.winter.add(beanie)
 
       const sm = toon(ramp, { map: scarfTex() })

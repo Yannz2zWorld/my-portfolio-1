@@ -57,7 +57,7 @@ export function buildStreetReflection(scene: THREE.Scene, time: { value: number 
         vec2 tuv = vec2(vW.x * 0.4, vW.z * 0.244);
         float r = texture2D(tRough, tuv).g;
         float roadX = -1.6 - (vW.z + 36.0) * 0.1;
-        float onRoad = 1.0 - smoothstep(2.3, 2.6, abs(vW.x - roadX));
+        float onRoad = (1.0 - smoothstep(2.3, 2.6, abs(vW.x - roadX))) * (1.0 - smoothstep(-2.4, -2.0, vW.z));
         // puddles grow with the wet and shrink as the ground dries (shallow edges go first)
         float thr = mix(-0.08, 0.5, uWet);
         float puddle = (1.0 - smoothstep(thr - 0.3, thr, r)) * onRoad * smoothstep(0.0, 0.08, uWet);

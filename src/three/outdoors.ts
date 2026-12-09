@@ -250,13 +250,13 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
   const tex = (f: string, srgb: boolean) => {
     const t = tl.load(f)
     t.wrapS = t.wrapT = THREE.RepeatWrapping
-    t.repeat.set(2, 22)
+    t.repeat.set(2, 19.6)
     t.anisotropy = 8
     if (srgb) t.colorSpace = THREE.SRGBColorSpace
     return t
   }
   const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(5, 90),
+    new THREE.PlaneGeometry(5, 80),
     new THREE.MeshStandardMaterial({
       map: tex('./asphalt.jpg', true),
       roughnessMap: tex('./asphalt_rough.jpg', false),
@@ -269,16 +269,25 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
   )
   rippleGround(road.material as THREE.MeshStandardMaterial, time, rainU)
   road.rotation.x = -Math.PI / 2
-  road.rotation.z = 0.1
-  road.position.set(-1.6, 0.005, -36)
+  road.rotation.z = -0.1 // runs along roadX: the lamps, the clearing in the trees and the reflections all follow it
+  // the street stops at the front yard: it never runs under the house
+  road.position.set(-1.6 + 5.8 * 0.1, 0.005, -41.8)
   road.receiveShadow = true
   scene.add(road)
   // curbs
   const curbMat = new THREE.MeshStandardMaterial({ color: '#55585c', roughness: 0.5, envMapIntensity: 0.8 })
   for (const sd of [-1, 1]) {
-    const c = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 90), curbMat)
-    c.rotation.y = 0.1
-    c.position.set(-1.6 + sd * 2.6 * Math.cos(0.1), 0.07, -36 - sd * 2.6 * Math.sin(0.1))
+    const c = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 80), curbMat)
+    c.rotation.y = -0.1
+    c.position.set(-1.02 + sd * 2.6 * Math.cos(0.1), 0.07, -41.8 + sd * 2.6 * Math.sin(0.1))
+    c.receiveShadow = true
+    scene.add(c)
+  }
+  // a curb across the end of the street
+  {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(5.42, 0.14, 0.22), curbMat)
+    c.rotation.y = -0.1
+    c.position.set(-1.02 - 39.9 * Math.sin(0.1), 0.07, -41.8 + 39.9 * Math.cos(0.1))
     c.receiveShadow = true
     scene.add(c)
   }
@@ -288,9 +297,9 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
   rippleGround(gm, time, rainU)
 
   // houses along the street, fronts turned toward the window
-  put('House_A', [at(-9, -15, 0.32), at(-5, -36, 0.12)])
+  put('House_A', [at(-11.5, -15, 0.32), at(-9.6, -36, 0.12)]) // set back from the street, never on it
   put('House_B', [at(9.5, -19, -0.42), at(21, -31, -0.3)])
-  put('Fence', [at(-11.6, -10.6, 0.32), at(-9.6, -10.0, 0.32), at(-7.7, -9.4, 0.32), at(7.6, -14.2, -0.42), at(9.4, -15.0, -0.42), at(11.3, -15.8, -0.42)])
+  put('Fence', [at(-14.1, -10.6, 0.32), at(-12.1, -10.0, 0.32), at(-10.2, -9.4, 0.32), at(7.6, -14.2, -0.42), at(9.4, -15.0, -0.42), at(11.3, -15.8, -0.42)])
 
   // street lamps down the road: real lights, dusty light cones, halos; one of them is failing
   const roadX = (z: number) => -1.6 + (z + 36) * -0.1
@@ -397,7 +406,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
   // bushes: along the house fronts, by the fences, and a few by the street
   const bushes: THREE.Matrix4[] = []
   for (const [x, z, sc] of [[-11.5, -11.2, 1], [-6.4, -12.4, 0.9], [-12.8, -15.6, 1.2], [7.2, -15.2, 1], [12.4, -17.1, 1.1], [6.4, -20.5, 0.8],
-    [-3.6, -6.2, 0.8], [2.4, -9.5, 0.9], [-5.8, -28.5, 1.2], [4.8, -26, 1], [17, -27.5, 1.1], [-2.6, -32.5, 0.9], [5.2, -6.2, 0.7], [-4.6, -5.6, 0.75]])
+    [-8.4, -6.6, 0.8], [2.4, -9.5, 0.9], [-5.8, -28.5, 1.2], [4.8, -26, 1], [17, -27.5, 1.1], [-5.4, -31.5, 0.9], [5.2, -6.2, 0.7], [-8.6, -4.6, 0.75]])
     bushes.push(at(x, z, r(0, 6.28), sc * r(0.85, 1.15)))
   put('Bush_A', bushes.filter((_, i) => i % 2 === 0))
   put('Bush_B', bushes.filter((_, i) => i % 2 === 1))
@@ -408,7 +417,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
   const kinds = ['Pine_A', 'Pine_B', 'Pine_C'] as const
   const clear = (x: number, z: number) => {
     const path = Math.abs(x + 1.6 + (z + 30) * 0.1) < 2.6
-    const houses = [[-9, -15], [-5, -36], [9.5, -19], [21, -31]].some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 8.5)
+    const houses = [[-11.5, -15], [-9.6, -36], [9.5, -19], [21, -31]].some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 8.5)
     const view = (Math.abs(x) < 7.5 + (-z) * 0.2 && z > -30) || (Math.abs(x) < 11 && z > -9) // keep the view from the window and the house front open
     return path || houses || view
   }
