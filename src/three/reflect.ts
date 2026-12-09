@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
 import { rainU } from './rain'
+import { snowU } from './atmos'
 
 /*
   Real reflections on the street: a mirror camera renders the scene from under the road,
@@ -28,6 +29,7 @@ export function buildStreetReflection(scene: THREE.Scene, time: { value: number 
       uRep: { value: new THREE.Vector2(2, 22) },
       uTime: time,
       uRain: rainU,
+      uSnowR: snowU,
     },
     vertexShader: /* glsl */ `
       uniform mat4 textureMatrix;
@@ -44,7 +46,7 @@ export function buildStreetReflection(scene: THREE.Scene, time: { value: number 
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D tDiffuse; uniform sampler2D tRough; uniform vec2 uRep; uniform float uTime; uniform float uRain;
+      uniform sampler2D tDiffuse; uniform sampler2D tRough; uniform vec2 uRep; uniform float uTime; uniform float uRain; uniform float uSnowR;
       varying vec4 vProj; varying vec2 vUv; varying vec3 vW;
       #include <common>
       #include <fog_pars_fragment>
@@ -83,7 +85,7 @@ export function buildStreetReflection(scene: THREE.Scene, time: { value: number 
         // grazing angles reflect more
         vec3 V = normalize(cameraPosition - vW);
         float fres = 0.12 + 0.88 * pow(1.0 - clamp(V.y, 0.0, 1.0), 4.0);
-        float a = wet * fres * mix(0.35, 0.85, puddle);
+        float a = wet * fres * mix(0.35, 0.85, puddle) * (1.0 - 0.9 * uSnowR);
         gl_FragColor = vec4(refl, a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -107,6 +109,7 @@ export function buildStreetReflection(scene: THREE.Scene, time: { value: number 
   mat.uniforms.tRough.value = rough
   mat.uniforms.uTime = time
   mat.uniforms.uRain = rainU
+  mat.uniforms.uSnowR = snowU
   // the mirror camera skips the far forest and the weather particles
   const getCam = mirror.getReflectionCamera.bind(mirror)
   mirror.getReflectionCamera = (cam: THREE.Camera) => {

@@ -9,6 +9,8 @@ import { FAR_LAYER } from './reflect'
 */
 
 export const windS = { value: 0.35 }
+/** the steady part of the wind, set by the weather mode (0.35 is a breeze, ~1 is a storm) */
+export const windBase = { value: 0.35 }
 const g = { next: 6, start: -1, dur: 3, peak: 1.2 }
 
 const forceGust = typeof location !== 'undefined' && new URLSearchParams(location.search).has('gust')
@@ -19,7 +21,9 @@ export function stepWind(t: number) {
     g.start = t
     g.dur = 2.6 + Math.random() * 1.8
     g.peak = 1.0 + Math.random() * 0.55
-    g.next = t + g.dur + 7 + Math.random() * 9
+    const stormy = windBase.value > 0.7
+    if (stormy) g.peak += 0.35
+    g.next = t + g.dur + (stormy ? 2 + Math.random() * 4 : 7 + Math.random() * 9)
   }
   let gust = 0
   if (g.start >= 0) {
@@ -27,7 +31,7 @@ export function stepWind(t: number) {
     // rises quickly, lingers, dies away slowly
     if (k >= 0 && k <= 1) gust = Math.pow(Math.sin(Math.min(1, k * 2.2) * Math.PI * 0.5), 2) * (1 - Math.pow(Math.max(0, k - 0.45) / 0.55, 1.5))
   }
-  const breeze = 0.35 + 0.08 * Math.sin(t * 0.7) * Math.sin(t * 0.23 + 1.1)
+  const breeze = windBase.value + (0.08 + 0.15 * Math.max(0, windBase.value - 0.35)) * Math.sin(t * 0.7) * Math.sin(t * 0.23 + 1.1)
   windS.value = breeze + gust * g.peak
 }
 

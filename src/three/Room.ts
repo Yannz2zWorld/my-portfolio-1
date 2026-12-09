@@ -4,12 +4,26 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { buildNight, intro, isMobile } from './outdoors'
 import { buildInterior } from './interior'
 import { buildHomeExterior } from './house'
-import { buildWindFx, stepWind, windS } from './wind'
+import { buildWindFx, stepWind, windS, windBase } from './wind'
+import { atmos, setMood, stepAtmos, snapAtmos, flashBegan, type Mood } from './atmos'
+import { buildSnow, snowify } from './snow'
+import { Outfit } from './outfit'
 import { buildStreetReflection, FAR_LAYER, FOREST_LAYER } from './reflect'
 import { buildRain, rainGlass, rainU, stepWeather, weather, wetSill } from './rain'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 export type CamMode = 'window' | 'orbit' | 'free'
+type Gesture = 'tap' | 'slide' | 'lift' | 'cheek' | 'blow' | 'rub' | 'catch' | 'fan' | 'shade' | 'stretch' | 'yawn' | 'tuck' | 'startle'
+/** what she tends to do in each kind of weather; arm 2 = both hands */
+const SEASON_GESTURES: Record<string, [Gesture, number, number][]> = {
+  snow: [['blow', 2, 3.4], ['catch', 0, 4.2], ['rub', 2, 3.0]],
+  rain: [['catch', 0, 4.0]],
+  storm: [],
+  sunrise: [['stretch', 2, 4.2], ['yawn', 0, 3.0]],
+  day: [['fan', 0, 4.2], ['shade', 0, 4.0]],
+  sunset: [['tuck', 0, 2.8]],
+  night: [],
+}
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -86,6 +100,17 @@ export class RoomStage {
   private interior?: { update: () => void }
   private clockTick = 0
   private moonLight!: THREE.DirectionalLight
+  private hemi!: THREE.HemisphereLight
+  private keyLamp!: THREE.SpotLight
+  private rays!: ShaderPass
+  private pmrem!: THREE.PMREMGenerator
+  private envScene = new THREE.Scene()
+  private envGlow!: THREE.MeshBasicMaterial
+  private envAt = [0.05]
+  private snowReady = false
+  private outfit?: Outfit
+  costume?: THREE.SkinnedMesh
+  private snowAt = -9
   private wasRaining = false
   private move = new THREE.Vector3()
   private lastInteract = -99
@@ -100,6 +125,23 @@ export class RoomStage {
   }
 
   /** on-screen movement for free mode on touch screens */
+  /** weather, time of day and season together */
+  setMood(m: Mood) {
+    const t = this.time.value
+    setMood(m, t)
+    if (m === 'rain' || m === 'storm') { weather.target = 1; weather.next = 1e9 }
+    else if (m === 'night') { weather.target = 0; weather.next = t + 25 }
+    else { weather.target = 0; weather.next = 1e9 }
+    this.envAt = [t + 0.05, t + 1.6, t + 4.5]
+    // she reacts to the change: a look up at the sky, a blink
+    this.st.headXT = -0.28; this.st.headYT = 0.1; this.st.glanceEnd = t + 2.2; this.st.nextGlance = t + 6
+    this.st.nextBlink = t + 0.3
+    this.st.nextGesture = Math.max(this.st.nextGesture, t + 2.6)
+    this.st.cute = null
+  }
+  get mood() { return atmos.mood }
+  snapMood() { snapAtmos(); this.envAt = [this.time.value] }
+
   setMove(x: number, y: number, z: number) {
     this.move.set(x, y, z)
   }
@@ -154,7 +196,8 @@ export class RoomStage {
     headY: 0, headYT: 0, headX: 0, headXT: 0, tilt: 0, tiltT: 0,
     nextShift: 2, nextGlance: 4, glanceEnd: 0,
     nextBlink: 1.5, blink: -1, doubleBlink: false,
-    gesture: null as null | { kind: 'tap' | 'slide' | 'lift' | 'cheek'; arm: number; t: number; dur: number },
+    gesture: null as null | { kind: Gesture; arm: number; t: number; dur: number },
+    lastPuff: 0, prevCyc: 0,
     nextGesture: 3.5,
     nextSigh: 9, sighT0: -1,
     cute: null as null | { kind: 'happy' | 'hum' | 'shy' | 'peek'; t: number; dur: number; side: number },
@@ -185,30 +228,32 @@ export class RoomStage {
 
     this.scene.background = new THREE.Color('#05070c')
     const sky = buildNight(this.scene, this.time)
-    // the night sky becomes the reflection source for wet and glossy surfaces
+    // the sky becomes the reflection source for wet and glossy surfaces; rebuilt when the sky changes
     {
-      const pm = new THREE.PMREMGenerator(this.renderer)
-      const envScene = new THREE.Scene()
-      envScene.add(sky.clone())
-      const glowM = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.7, 0.42).multiplyScalar(6) })
+      this.pmrem = new THREE.PMREMGenerator(this.renderer)
+      this.envScene.add(sky.clone())
+      this.envGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.7, 0.42).multiplyScalar(6) })
       for (const [x, z] of [[-6, -8], [4, -19], [-6, -31], [6, -44]]) {
-        const b = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), glowM)
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), this.envGlow)
         b.position.set(x, 3.7, z)
-        envScene.add(b)
+        this.envScene.add(b)
       }
-      this.scene.environment = pm.fromScene(envScene, 0.02, 0.1, 400).texture
       this.scene.environmentIntensity = 0.7
-      pm.dispose()
     }
     if (new URLSearchParams(location.search).has('noshadow')) this.renderer.shadowMap.enabled = false
     this.buildRoom()
     this.interior = buildInterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
     buildHomeExterior(this.scene, WIN_W, SILL_Y, WIN_TOP)
     buildWindFx(this.scene, this.time, isMobile)
-    buildStreetReflection(this.scene, this.time, isMobile)
+    if (!new URLSearchParams(location.search).has('norefl')) buildStreetReflection(this.scene, this.time, isMobile)
     this.camera.layers.enable(FAR_LAYER)
     this.camera.layers.enable(FOREST_LAYER)
     buildRain(this.scene, this.time, isMobile)
+    buildSnow(this.scene, this.time, isMobile)
+    {
+      const m = new URLSearchParams(location.search).get('mode') as Mood | null
+      if (m) { this.setMood(m); snapAtmos() }
+    }
     if (new URLSearchParams(location.search).has('rain')) { weather.target = 1; weather.rain = 1; weather.next = 1e9 }
     this.buildLights()
     this.controls = new OrbitControls(this.camera, canvas)
@@ -228,15 +273,53 @@ export class RoomStage {
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
       fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); c.rgb = clamp(c.rgb, 0.0, 24.0); if (any(isnan(c.rgb))) c.rgb = vec3(0.); gl_FragColor = c; }',
     }))
+    // sun shafts: bright sky around the sun smeared toward it, so trees and the house cut beams through
+    // the haze; a few faint lens ghosts along the line through the centre
+    this.rays = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector2(0.5, 0.5) }, uI: { value: 0 }, uAspect: { value: 1 }, uCol: { value: new THREE.Vector3(1, 0.8, 0.6) } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+      fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uSun; uniform float uI; uniform float uAspect; uniform vec3 uCol; varying vec2 vUv;
+        void main(){
+          vec4 base = texture2D(tDiffuse, vUv);
+          if (uI < 0.002) { gl_FragColor = base; return; }
+          const int N = ${isMobile ? 22 : 48};
+          vec2 d = (vUv - uSun) * (0.92 / float(N));
+          // per-pixel jitter of the march start: no banding, just fine grain the bloom smooths out
+          float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          vec2 uv = vUv + d * jit; float decay = 1.0; vec3 acc = vec3(0.0);
+          for (int i = 0; i < N; i++) {
+            uv -= d;
+            vec3 s = texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).rgb;
+            float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
+            float w = exp(-length((uv - uSun) * vec2(uAspect, 1.0)) * 3.2);
+            acc += s * clamp(l - 0.85, 0.0, 3.0) * w * decay;
+            decay *= 0.965;
+          }
+          vec3 col = base.rgb + acc / float(N) * uI * 1.8 * uCol;
+          // lens ghosts, only when the sun itself is visible
+          float vis = smoothstep(0.9, 3.0, dot(texture2D(tDiffuse, uSun).rgb, vec3(0.333)));
+          vec2 axis = vec2(0.5) - uSun;
+          for (int k = 0; k < 4; k++) {
+            float f = k == 0 ? 0.55 : k == 1 ? 0.9 : k == 2 ? 1.35 : 1.8;
+            float r = k == 0 ? 0.035 : k == 1 ? 0.07 : k == 2 ? 0.025 : 0.11;
+            vec2 g = uSun + axis * f * 2.0;
+            float dg = length((vUv - g) * vec2(uAspect, 1.0));
+            float ring = smoothstep(r, r * 0.6, dg) * 0.6 + smoothstep(r * 1.05, r, dg) * smoothstep(r * 0.85, r, dg);
+            col += uCol * vec3(0.7, 0.85, 1.0) * ring * 0.05 * vis * uI;
+          }
+          gl_FragColor = vec4(col, base.a);
+        }`,
+    })
+    this.composer.addPass(this.rays)
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.5, 1.25)
     this.composer.addPass(this.bloom)
     if (new URLSearchParams(location.search).has('nobloom')) this.bloom.enabled = false
     this.composer.addPass(new OutputPass())
     // camera look: cold shadows, crushed blacks, warm lamplight kept, grain, vignette, lens fringing
     this.grade = new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, uTime: this.time, uRes: { value: new THREE.Vector2(1, 1) } },
+      uniforms: { tDiffuse: { value: null }, uTime: this.time, uRes: { value: new THREE.Vector2(1, 1) }, uDay: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-      fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform vec2 uRes; varying vec2 vUv;
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform vec2 uRes; uniform float uDay; varying vec2 vUv;
         float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
         void main(){
           vec2 c = vUv - 0.5;
@@ -246,17 +329,17 @@ export class RoomStage {
           vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
           float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
           // pull saturation down in the darks only
-          col = mix(vec3(l), col, mix(0.62, 1.0, smoothstep(0.15, 0.6, l)));
+          col = mix(vec3(l), col, mix(mix(0.62, 0.95, uDay), 1.0, smoothstep(0.15, 0.6, l)));
           // split tone: shadows toward cold teal, highlights stay warm
-          col += vec3(-0.012, 0.006, 0.02) * (1.0 - smoothstep(0.0, 0.45, l));
+          col += vec3(-0.012, 0.006, 0.02) * (1.0 - smoothstep(0.0, 0.45, l)) * (1.0 - uDay);
           col *= mix(vec3(0.9, 0.97, 1.04), vec3(1.03, 1.0, 0.95), smoothstep(0.35, 0.9, l));
           // crush the floor a touch, soft shoulder
           col = max(col - 0.012, 0.0) * 1.03;
           // vignette
-          col *= 1.0 - smoothstep(0.12, 0.72, r2 * 1.7) * 0.55;
+          col *= 1.0 - smoothstep(0.12, 0.72, r2 * 1.7) * mix(0.55, 0.3, uDay);
           // film grain, finer and stronger in the shadows
           float g = h(vUv * uRes + fract(uTime * 13.7) * 91.3) - 0.5;
-          col += g * mix(0.055, 0.02, smoothstep(0.0, 0.5, l));
+          col += g * mix(0.055, 0.02, smoothstep(0.0, 0.5, l)) * mix(1.0, 0.5, uDay);
           gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
         }`,
     })
@@ -403,7 +486,8 @@ export class RoomStage {
   }
 
   private buildLights() {
-    this.scene.add(new THREE.HemisphereLight('#7f8699', '#16171a', 0.28))
+    this.hemi = new THREE.HemisphereLight('#7f8699', '#16171a', 0.28)
+    this.scene.add(this.hemi)
     // moonlight from behind-right: cool rim on her hair and shoulders, long shadows outside
     // the nearest street lamp, behind and to her left: a warm key that throws her shadow
     // forward over the sill and into the room
@@ -418,14 +502,15 @@ export class RoomStage {
     key.shadow.normalBias = 0.012
     key.shadow.radius = isMobile ? 2 : 4
     this.scene.add(key, key.target)
+    this.keyLamp = key
     this.moonLight = undefined as unknown as THREE.DirectionalLight
     const moon = new THREE.DirectionalLight('#9fb4e0', 1.15)
     moon.position.set(14, 20, -40)
     moon.target.position.set(0, 0, -12)
     moon.castShadow = true
     moon.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048)
-    moon.shadow.camera.left = -26; moon.shadow.camera.right = 26; moon.shadow.camera.top = 30; moon.shadow.camera.bottom = -6
-    moon.shadow.camera.far = 80
+    moon.shadow.camera.left = -22; moon.shadow.camera.right = 22; moon.shadow.camera.top = 22; moon.shadow.camera.bottom = -22
+    moon.shadow.camera.far = 120
     moon.shadow.bias = -0.0003
     moon.shadow.normalBias = 0.03
     this.scene.add(moon, moon.target)
@@ -494,6 +579,7 @@ export class RoomStage {
             mat.transparent = false; mat.alphaTest = 0.5; mat.depthWrite = true
           }
           if (name === 'Hair' || name === '头发') this.windHair(mat)
+          if (name === '黑衣袖') { this.costume = m as THREE.SkinnedMesh; this.sleeveCut(mat) }
           if (name === 'Face') {
             this.face = m
             this.blinkIdx = m.morphTargetDictionary?.blink ?? -1
@@ -503,6 +589,8 @@ export class RoomStage {
           mat.needsUpdate = true
         })
         this.addOutlines(root)
+        this.outfit = new Outfit(this.scene, this.bones, this.face as THREE.SkinnedMesh | undefined, this.toonRamp, (m, n) => this.litChar(m, n))
+        this.sleeveU.uCoat = this.outfit.coatU
         for (const b of Object.values(this.bones)) this.rest.set(b, b.quaternion.clone())
 
         // wind direction in the model's own (bind) space
@@ -551,6 +639,8 @@ export class RoomStage {
     uRoomV: { value: new THREE.Vector3() },
     uLampI: { value: 1 },
     uWet: rainU,
+    uMoonC: { value: new THREE.Vector3(0.55, 0.68, 0.95) },
+    uDayC: { value: 0 },
   }
   private litChar(mat: THREE.Material, name: string) {
     const prev = mat.onBeforeCompile.bind(mat)
@@ -560,7 +650,7 @@ export class RoomStage {
       prev(sh, r)
       Object.assign(sh.uniforms, this.rimU)
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uMoonV; uniform vec3 uLampV; uniform vec3 uRoomV; uniform float uLampI; uniform float uWet;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 uMoonV; uniform vec3 uLampV; uniform vec3 uRoomV; uniform float uLampI; uniform float uWet; uniform vec3 uMoonC; uniform float uDayC;')
         .replace(
           '#include <opaque_fragment>',
           /* glsl */ `{
@@ -571,7 +661,7 @@ export class RoomStage {
             // backlight rims: only where the surface turns toward the light behind her
             float moonRim = fres * smoothstep(-0.25, 0.6, dot(N, uMoonV));
             float lampRim = fres * smoothstep(-0.2, 0.7, dot(N, uLampV));
-            vec3 rim = vec3(0.55, 0.68, 0.95) * moonRim * 0.9 + vec3(1.0, 0.66, 0.36) * lampRim * 0.7 * uLampI;
+            vec3 rim = uMoonC * moonRim * 0.9 + vec3(1.0, 0.66, 0.36) * lampRim * 0.7 * uLampI;
             outgoingLight += rim * (0.35 + 0.65 * diffuseColor.rgb);
             // room light: sheen band on hair, soft highlight on skin
             vec3 H = normalize(uRoomV + V);
@@ -597,7 +687,7 @@ export class RoomStage {
               outgoingLight += uWet * fres * vec3(0.5, 0.6, 0.8) * 0.18;
             }
             // she stands outside at night: keep her below the brightness of the lit room
-            outgoingLight *= ${kind === 3 ? '0.9' : kind === 1 ? '0.86' : '0.78'};
+            outgoingLight *= ${kind === 3 ? '0.9' : kind === 1 ? '0.86' : '0.78'} * (1.0 + 0.12 * uDayC);
             // she never blooms: bloom is for lamps and windows only
             outgoingLight = min(outgoingLight, vec3(0.97));
           }
@@ -622,6 +712,7 @@ export class RoomStage {
       const mat = new THREE.MeshBasicMaterial({ map: src.map, side: THREE.BackSide, alphaTest: 0.5 })
       mat.name = name + '_outline'
       if (name === 'Hair' || name === '头发') this.windHair(mat)
+      if (name === '黑衣袖') this.sleeveCut(mat)
       const prev = mat.onBeforeCompile.bind(mat)
       const tint = name === 'Body' ? 'vec3(0.42, 0.24, 0.24)' : name === 'Hair' || name === '头发' ? 'vec3(0.38, 0.40, 0.52)' : 'vec3(0.30, 0.30, 0.38)'
       mat.onBeforeCompile = (sh, r) => {
@@ -646,6 +737,41 @@ export class RoomStage {
       m.parent!.add(o)
       o.position.copy(m.position); o.quaternion.copy(m.quaternion); o.scale.copy(m.scale)
     }
+  }
+
+  /** Winter: the blouse becomes a quilted navy jacket from the waist up, a touch puffier. Applied to the
+      clothing and its outline, so the outline grows with it. */
+  private sleeveU = { uCoat: { value: 0 } }
+  private sleeveCut(mat: THREE.Material) {
+    const prev = mat.onBeforeCompile.bind(mat)
+    const prevKey = mat.customProgramCacheKey.bind(mat)
+    const isToon = (mat as THREE.MeshToonMaterial).isMeshToonMaterial
+    mat.onBeforeCompile = (sh, r) => {
+      prev(sh, r)
+      sh.uniforms.uCoat = this.sleeveU.uCoat
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uCoat; varying vec3 vClothW;')
+        .replace('#include <project_vertex>', `vClothW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          transformed += normalize(objectNormal) * 0.006 * uCoat * step(0.86, vClothW.y);
+          #include <project_vertex>`)
+      if (!isToon) return
+      const coat = /* glsl */ `
+          float coatK = uCoat * smoothstep(0.855, 0.875, vClothW.y);
+          float band = fract(vClothW.y * 15.0);
+          vec3 coatC = vec3(0.13, 0.16, 0.27) * (0.72 + 0.28 * sin(band * 3.14159));
+          coatC = mix(coatC, vec3(0.62, 0.56, 0.47), (1.0 - smoothstep(0.0, 0.006, abs(vClothW.x))) * step(0.95, vClothW.y) * 0.5); // zip
+          coatC = mix(coatC, vec3(0.86, 0.82, 0.75), step(0.86, vClothW.y) * (1.0 - step(0.88, vClothW.y))); // knit hem`
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uCoat; varying vec3 vClothW;')
+        .replace('#include <color_fragment>', `#include <color_fragment>\n{ ${coat}\n diffuseColor.rgb = mix(diffuseColor.rgb, coatC, coatK); }`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n{ ${coat}\n totalEmissiveRadiance = mix(totalEmissiveRadiance, coatC * 0.25, coatK); }`)
+        // after all the lighting: no white glints off the frills under the jacket
+        .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+          { float coatK2 = uCoat * smoothstep(0.855, 0.875, vClothW.y);
+            float lum = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * min(1.0, 0.42 / max(lum, 0.001)), coatK2); }`)
+    }
+    mat.customProgramCacheKey = () => prevKey() + '|coat'
   }
 
   /** Hair: bend the strands away from the wind, more toward the tips. Done before skinning. */
@@ -818,7 +944,10 @@ export class RoomStage {
     // glances: mostly at us, sometimes out at the wind, down at the sill, or the other way
     if (t > s.nextGlance) {
       const r = Math.random()
-      if (r < 0.4) { s.headYT = rnd(0.16, 0.3); s.headXT = rnd(-0.06, 0.03) }
+      const md = atmos.mood
+      if (md === 'sunset' && r < 0.3) { s.headYT = rnd(0.45, 0.6); s.headXT = rnd(-0.08, 0) } // over her shoulder at the setting sun
+      else if ((md === 'snow' || md === 'rain' || md === 'storm') && r < 0.3) { s.headYT = rnd(-0.15, 0.15); s.headXT = rnd(-0.34, -0.24) } // up at the sky
+      else if (r < 0.4) { s.headYT = rnd(0.16, 0.3); s.headXT = rnd(-0.06, 0.03) }
       else if (r < 0.65) { s.headYT = rnd(-0.1, 0.1); s.headXT = rnd(0.14, 0.22) }
       else { s.headYT = rnd(-0.22, -0.1); s.headXT = rnd(-0.04, 0.04) }
       s.glanceEnd = t + rnd(1.6, 3.4)
@@ -882,23 +1011,70 @@ export class RoomStage {
       if (c.kind === 'shy' && k > 0.62 && k < 0.7) lid = Math.max(lid, Math.sin(((k - 0.62) / 0.08) * Math.PI))
       if (c.t > c.dur) s.cute = null
     }
+    // the season on her face: sleepy at sunrise, squinting in the sun, soft at sunset, rosy in the cold
+    const L = atmos.look
+    const since = t - Math.max(0, atmos.changedAt)
+    let lidBase = 0
+    if (atmos.mood === 'sunrise') lidBase = 0.18 + 0.3 * Math.max(0, 1 - since / 25)
+    else lidBase = 0.2 * L.heat + 0.12 * (atmos.mood === 'sunset' ? 1 : 0) + 0.1 * L.cold
+    let blush = 0.85 * L.cold + 0.35 * L.heat + (atmos.mood === 'sunset' ? 0.3 : 0)
+    if (s.cute?.kind === 'shy') blush += 0.7 * Math.sin(Math.min(1, s.cute.t / s.cute.dur) * Math.PI)
+    if (s.cute?.kind === 'happy') blush += 0.25
+    const gg = s.gesture
+    if (gg) {
+      const k = gg.t / gg.dur
+      const mid = smooth(Math.min(1, k / 0.25)) * smooth(Math.min(1, (1 - k) / 0.25))
+      if (gg.kind === 'stretch' || gg.kind === 'yawn') lid = Math.max(lid, 0.95 * mid)
+      if (gg.kind === 'blow') lid = Math.max(lid, 0.6 * mid)
+      if (gg.kind === 'startle') lid = Math.max(lid, k < 0.35 ? 1 : 0.2 * mid)
+      if (gg.kind === 'catch' && k > 0.55) lid = Math.max(lid, 0.75 * smooth(Math.min(1, (k - 0.55) / 0.1)) * smooth(Math.min(1, (1 - k) / 0.15))) // happy squint
+      if (gg.kind === 'startle') blush = 0
+    }
+    lid = Math.max(lid, lidBase)
     this.blinkU.value = lid
     if (this.face && this.blinkIdx >= 0) this.face.morphTargetInfluences![this.blinkIdx] = lid
+    this.outfit?.update(dt, L.heat, L.cold, blush)
+
+    // breath clouds in the cold: one on each exhale, a big one when she blows into her hands
+    if (this.outfit && L.cold > 0.5) {
+      const cyc = (t % 4.6) / 4.6
+      if (s.prevCyc < 0.42 && cyc >= 0.42) this.outfit.puff(0.6)
+      s.prevCyc = cyc
+      if (gg?.kind === 'blow' && gg.t / gg.dur > 0.3 && gg.t / gg.dur < 0.75 && t - s.lastPuff > 0.22) { this.outfit.puff(1.2); s.lastPuff = t }
+    }
+
+    // lightning: she flinches, both hands up, eyes shut
+    if (atmos.mood === 'storm' && flashBegan(t)) {
+      s.gesture = { kind: 'startle', arm: 2, t: 0, dur: 1.9 }
+      s.cute = null
+      s.headXT = 0.12; s.headYT = -0.15; s.glanceEnd = t + 1.6
+      s.nextGesture = t + 4
+    }
 
     // hand gestures
     if (!s.gesture && t > s.nextGesture) {
       const r = Math.random()
-      const kind = (r < 0.4 ? 'tap' : r < 0.75 ? 'slide' : 'lift') as 'tap' | 'slide' | 'lift' | 'cheek'
+      const pool = SEASON_GESTURES[atmos.mood] ?? []
+      if (pool.length && Math.random() < 0.7) {
+        // something that belongs to this weather
+        const [kind, both, dur] = pool[Math.floor(Math.random() * pool.length)]
+        const arm = both === 2 ? 2 : Math.random() < 0.5 ? 0 : 1
+        s.gesture = { kind, arm, t: 0, dur }
+        const sx = arm === 2 ? 1 : Math.sign(this.arms[arm]?.rest.x || 1)
+        if (kind === 'catch') { s.headYT = sx * 0.42; s.headXT = -0.06 }
+        if (kind === 'stretch') { s.headXT = -0.26; s.headYT = 0 }
+        if (kind === 'yawn') { s.headXT = -0.16; s.headYT = 0 }
+        if (kind === 'blow') { s.headXT = 0.1; s.headYT = 0 }
+        if (kind === 'shade') { s.headXT = -0.06; s.headYT = 0.05 }
+        if (kind === 'tuck') { s.tiltT = -sx * 0.12; s.headXT = 0.04 }
+        if (kind !== 'fan' && kind !== 'rub') s.glanceEnd = t + dur - 0.3
+        s.nextGesture = t + dur + rnd(3, 6)
+        s.nextBlink = t + 0.1
+      } else {
+      const kind = (r < 0.4 ? 'tap' : r < 0.75 ? 'slide' : 'lift') as Gesture
       const arm = Math.random() < 0.5 ? 0 : 1
       s.gesture = { kind, arm, t: 0, dur: kind === 'tap' ? 1.5 : kind === 'slide' ? 3.0 : kind === 'lift' ? 3.6 : rnd(5, 7.5) }
       s.nextGesture = t + s.gesture.dur + rnd(3, 7)
-      if (kind === 'cheek') {
-        // lean the head into the hand, eyes soft toward us
-        const sx = Math.sign(this.arms[arm]?.rest.x || 1)
-        s.tiltT = -sx * 0.13
-        s.headYT = sx * 0.05
-        s.headXT = 0.04
-        s.glanceEnd = t + s.gesture.dur - 0.6
       }
     }
   }
@@ -962,7 +1138,16 @@ export class RoomStage {
     cs.headZ.step(cu.headZ, dt, 2.4, 0.5); cs.headY.step(cu.headY, dt, 2.0, 0.6); cs.headX.step(cu.headX, dt, 2.2, 0.55)
     cs.shoulder.step(cu.shoulder, dt, 3, 0.5); cs.hipY.step(cu.hipY, dt, 6, 0.4)
 
-    const sway = sp.sway.x + n(0.31, 0.53, 0.97, 1) * 0.012 + cs.hipZ.x
+    // cold: shoulders drawn up, bursts of shivering; heat: a looser, lazier sway
+    const L = atmos.look
+    const burst = smooth(THREE.MathUtils.clamp((Math.sin(t * 0.55) * 0.5 + Math.sin(t * 0.23 + 2) * 0.5 - 0.1) * 3, 0, 1))
+    const shiver = L.cold * (0.35 + 0.65 * burst) * (Math.sin(t * 43) * 0.6 + Math.sin(t * 31 + 1.3) * 0.4)
+    const g0 = s.gesture
+    const gk = g0 ? g0.t / g0.dur : 0
+    const gEnv = g0 ? smooth(Math.min(1, gk / 0.22)) * smooth(Math.min(1, (1 - gk) / 0.25)) : 0
+    const stretchK = g0?.kind === 'stretch' ? gEnv : 0
+    const startleK = g0?.kind === 'startle' ? Math.max(0, 1 - gk * 1.4) : 0
+    const sway = sp.sway.x + n(0.31, 0.53, 0.97, 1) * 0.012 * (1 + L.heat * 0.6) + cs.hipZ.x + shiver * 0.006
     const lean = sp.lean.x + n(0.23, 0.41, 0.83, 4) * 0.012 + cs.lean.x
     const twist = sp.twist.x + n(0.27, 0.49, 0.71, 7) * 0.015
 
@@ -971,13 +1156,16 @@ export class RoomStage {
       const sc = hips.parent?.getWorldScale(new THREE.Vector3()).x || 1
       hips.position.x += (sway * 0.02) / sc
       hips.position.y += cs.hipY.x / sc
+      // a little jump when the lightning cracks; up on her toes in a stretch
+      hips.position.y += (Math.sin(Math.min(1, gk / 0.3) * Math.PI) * 0.02 * (startleK > 0 ? 1 : 0) + stretchK * 0.012) / sc
     }
     this.turn(hips, X, lean)
     this.turn(hips, Z, sway)
     this.turn(get('spine'), Y, twist * 0.6)
     this.turn(get('spine'), X, 0.03 + breath * 0.012)
     this.turn(get('chest'), Y, twist * 0.4)
-    this.turn(get('chest'), X, -0.05 + breath * 0.02 - sighK * 0.02)
+    this.turn(get('chest'), X, -0.05 + breath * 0.02 - sighK * 0.02 - stretchK * 0.12 + L.cold * 0.04)
+    this.turn(get('chest'), Y, shiver * 0.012)
     this.turn(get('chest'), Z, -sway * 0.55)
     // head trails the body: use the lagged springs, plus its own small drift
     this.headLag.x = damp(this.headLag.x, sway, 3, dt)
@@ -986,8 +1174,8 @@ export class RoomStage {
     this.turn(get('neck'), Y, sp.headY.x * 0.45 - this.headLag.y * 0.5)
     this.turn(get('head'), Y, sp.headY.x * 0.55 + n(0.37, 0.61, 1.13, 11) * 0.035 + cs.headY.x)
     this.turn(get('head'), X, sp.headX.x * 0.6 + n(0.29, 0.67, 1.31, 13) * 0.02 - breath * 0.008 + cs.headX.x)
-    this.turn(get('head'), Z, sp.tilt.x - this.headLag.x * 0.5 + n(0.19, 0.43, 0.77, 17) * 0.03 + cs.headZ.x)
-    for (const sd of ['L', 'R']) this.turn(get(`shoulder.${sd}`), Z, (sd === 'L' ? 1 : -1) * (breath * 0.012 + sighK * 0.03 + cs.shoulder.x))
+    this.turn(get('head'), Z, sp.tilt.x - this.headLag.x * 0.5 + n(0.19, 0.43, 0.77, 17) * 0.03 + cs.headZ.x + shiver * 0.008)
+    for (const sd of ['L', 'R']) this.turn(get(`shoulder.${sd}`), Z, (sd === 'L' ? 1 : -1) * (breath * 0.012 + sighK * 0.03 + cs.shoulder.x + L.cold * 0.07 + startleK * 0.08 + shiver * 0.01))
 
     // arms: wrists on the sill, carried by springs so every move has follow-through
     const g = s.gesture
@@ -1001,7 +1189,67 @@ export class RoomStage {
       let tipLift = 0
       let waving = 0
       let cheek = 0
-      if (g && g.arm === i) {
+      // cold: hands drawn in toward her body on the sill
+      w.x *= 1 - 0.22 * L.cold
+      let custom: { w: THREE.Vector3; tip: THREE.Vector3; pole: THREE.Vector3; env: number } | null = null
+      if (g && (g.arm === i || g.arm === 2) && !['tap', 'slide', 'lift', 'cheek'].includes(g.kind)) {
+        const k = g.t / g.dur
+        const env = g.kind === 'startle' ? smooth(Math.min(1, k / 0.08)) * smooth(Math.min(1, (1 - k) / 0.45)) : smooth(Math.min(1, k / 0.22)) * smooth(Math.min(1, (1 - k) / 0.25))
+        const H = get('head')!.getWorldPosition(new THREE.Vector3())
+        const mouth = this.outfit ? this.outfit.mouthWorld(new THREE.Vector3()) : H.clone().add(new THREE.Vector3(0.015, 0.015, 0.1))
+        const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+        const down = V(sx * 0.7, -1, 0.25)
+        switch (g.kind) {
+          case 'blow': { // cupped hands in front of her mouth
+            const ww = mouth.clone().add(V(sx * 0.035, -0.075, 0.05))
+            custom = { w: ww, tip: ww.clone().add(V(-sx * 0.02, 0.1, 0.0)), pole: down, env }
+            break
+          }
+          case 'rub': { // rubbing her hands together in front of her chest
+            const ww = V(sx * 0.05 + Math.sin(t * 9 + i * Math.PI) * 0.014, 1.07, 0.27)
+            custom = { w: ww, tip: ww.clone().add(V(-sx * 0.05, 0.08, 0.03)), pole: down, env }
+            break
+          }
+          case 'catch': { // palm out to the side, catching a flake or a drop
+            const ww = V(sx * 0.31, 1.1 + Math.sin(k * Math.PI * 3) * 0.01, 0.12)
+            custom = { w: ww, tip: ww.clone().add(V(sx * 0.03, 0.005, 0.13)), pole: V(sx, -0.8, -0.3), env }
+            break
+          }
+          case 'fan': { // fanning her face with her hand
+            const ww = H.clone().add(V(sx * 0.15, 0.02, 0.13))
+            custom = { w: ww, tip: ww.clone().add(V(-sx * 0.02 + Math.sin(t * 13) * 0.06, 0.12, 0.0)), pole: down, env }
+            break
+          }
+          case 'shade': { // hand over her eyes against the sun
+            const ww = H.clone().add(V(sx * 0.11, 0.135, 0.16))
+            custom = { w: ww, tip: H.clone().add(V(-sx * 0.01, 0.175, 0.2)), pole: down, env }
+            break
+          }
+          case 'stretch': { // both arms up over her head
+            const ww = H.clone().add(V(sx * 0.17, 0.2, -0.01))
+            custom = { w: ww, tip: ww.clone().add(V(-sx * 0.03, 0.14, -0.01)), pole: V(sx, 0.2, -0.6), env }
+            break
+          }
+          case 'yawn': { // a hand over a yawn
+            const ww = mouth.clone().add(V(sx * 0.045, -0.065, 0.06))
+            custom = { w: ww, tip: mouth.clone().add(V(-sx * 0.025, 0.0, 0.035)), pole: down, env }
+            break
+          }
+          case 'tuck': { // tucking hair behind her ear
+            const ear = H.clone().add(V(sx * 0.075, 0.075, 0.04))
+            const ww = ear.clone().add(V(sx * 0.03, -0.08, 0.05))
+            custom = { w: ww, tip: ear.clone().add(V(0, 0.04 + Math.sin(k * Math.PI) * 0.02, -0.035)), pole: down, env }
+            break
+          }
+          case 'startle': { // both hands up to her chest
+            const ww = V(sx * 0.065, 1.17, 0.23)
+            custom = { w: ww, tip: ww.clone().add(V(-sx * 0.02, 0.1, 0.02)), pole: down, env }
+            break
+          }
+        }
+        if (custom) w.lerp(custom.w, custom.env)
+        if (g.t > g.dur) s.gesture = null
+      } else if (g && g.arm === i) {
         const k = g.t / g.dur
         if (g.kind === 'tap') {
           const env = Math.sin(Math.min(k, 1) * Math.PI)
@@ -1036,6 +1284,12 @@ export class RoomStage {
       // elbows drift out and back with the sway, so the arms never lock
       // elbows drift out and back with the sway; when the chin rests on the hand the elbow points down to the sill
       const pole = new THREE.Vector3(sx * (1 + sway * 4 * sx) * (1 - cheek * 0.6), -0.6 - cheek * 0.8, -0.8 + n(0.25, 0.45, 0.7, 40 + i) * 0.15 + cheek * 0.5)
+      if (custom) {
+        // the hand points where the gesture needs it; the elbow swings to suit
+        const off = custom.tip.clone().sub(custom.w)
+        tip.lerp(arm.cur.clone().add(off), custom.env)
+        pole.lerp(custom.pole, custom.env)
+      }
       this.solveArm(arm, arm.cur, tip, pole)
     })
   }
@@ -1098,16 +1352,50 @@ export class RoomStage {
     if (new URLSearchParams(location.search).has('noadapt')) this.perf.level = 9
     this.time.value = t
 
+    stepAtmos(t, dt)
+    const L = atmos.look
+    windBase.value = L.wind
     stepWeather(t, dt)
     stepWind(t)
+    // sky changed: rebuild the reflections of it (a few times while it eases over)
+    if (this.envAt.length && t >= this.envAt[0]) {
+      this.envAt.shift()
+      this.envGlow.color.setRGB(1.0, 0.7, 0.42).multiplyScalar(6 * L.lamps + 0.001)
+      const old = this.scene.environment
+      this.scene.environment = this.pmrem.fromScene(this.envScene, 0.02, 0.1, 400).texture
+      old?.dispose()
+    }
+    // snow cover needs a hook on every outdoor material; add it once snow is on its way
+    if (L.snow > 0.01 && (t - this.snowAt > 2 || !this.snowReady)) { snowify(this.scene); this.snowReady = true; this.snowAt = t }
     if ((this.clockTick += dt) > 1) { this.clockTick = 0; this.interior?.update() }
     rainU.value = weather.rain
     {
       const r = weather.rain
       const fog = this.scene.fog as THREE.FogExp2
-      fog.density = 0.03 + 0.03 * r
-      fog.color.setRGB(0.043 + 0.02 * r, 0.067 + 0.02 * r, 0.098 + 0.02 * r)
-      if (this.moonLight) this.moonLight.intensity = 1.15 * (1 - 0.6 * r)
+      fog.density = L.fog + 0.03 * r * (1 - L.day * 0.6)
+      fog.color.setRGB(L.fogCol[0] + 0.02 * r, L.fogCol[1] + 0.02 * r, L.fogCol[2] + 0.02 * r)
+      const fl = atmos.flash
+      if (this.moonLight) {
+        const ml = this.moonLight
+        ml.intensity = L.lightI * (1 - 0.6 * r) + fl * 5
+        ml.color.setRGB(L.lightCol[0], L.lightCol[1], L.lightCol[2]).lerp(new THREE.Color(0.8, 0.85, 1), Math.min(1, fl))
+        const d = L.lightDir
+        ml.target.position.set(0, 0, -6)
+        ml.position.set(d[0] * 60, Math.max(d[1], 0.06) * 60, -6 + d[2] * 60)
+        this.MOON_W.set(d[0], d[1], d[2])
+      }
+      this.hemi.color.setRGB(L.hemiSky[0], L.hemiSky[1], L.hemiSky[2])
+      this.hemi.groundColor.setRGB(L.hemiGround[0], L.hemiGround[1], L.hemiGround[2])
+      this.hemi.intensity = L.hemiI + fl * 2.2
+      this.keyLamp.intensity = 26 * L.lamps
+      this.rimU.uLampI.value = L.lamps
+      this.rimU.uMoonC.value.set(L.lightCol[0], L.lightCol[1], L.lightCol[2]).multiplyScalar(0.62 / Math.max(0.3, Math.max(L.lightCol[0], L.lightCol[1], L.lightCol[2]))).addScalar(fl * 0.6)
+      this.rimU.uDayC.value = L.day
+      this.grade.uniforms.uDay.value = L.day
+      this.scene.environmentIntensity = L.env
+      // sunlit white siding must not glow like a lamp
+      this.bloom.threshold = 1.25 + L.day * 2.2
+      this.bloom.strength = 0.6 - L.day * 0.25
       if (!this.wasRaining && weather.target > 0.5 && r > 0.15) {
         // the first drops: she looks up at the sky for a moment
         this.wasRaining = true
@@ -1129,7 +1417,7 @@ export class RoomStage {
     const ik = intro.start < 0 ? 0 : Math.min(1, (t - intro.start) / 3.6)
     const glide = 1 - Math.pow(1 - ik, 3)
     const lightUp = intro.start < 0 ? 0 : Math.min(1, (t - intro.start) / 1.8)
-    this.renderer.toneMappingExposure = 0.06 + 0.94 * smooth(lightUp)
+    this.renderer.toneMappingExposure = (0.06 + 0.94 * smooth(lightUp)) * L.exposure
     if (ik > 0.8 && !this.greeted) {
       // she notices you: looks straight over, then a small wave
       this.greeted = true
@@ -1188,6 +1476,17 @@ export class RoomStage {
       toV(this.MOON_W, this.rimU.uMoonV.value)
       toV(this.LAMP_W, this.rimU.uLampV.value)
       toV(this.ROOM_W, this.rimU.uRoomV.value)
+    }
+    {
+      // where the sun is on screen, for the light shafts
+      const d = L.lightDir
+      const sp3 = this.camera.position.clone().add(new THREE.Vector3(d[0], d[1], d[2]).multiplyScalar(200)).project(this.camera)
+      const front = sp3.z < 1
+      const edge = 1 - smooth(THREE.MathUtils.clamp((Math.max(Math.abs(sp3.x), Math.abs(sp3.y)) - 0.9) / 0.6, 0, 1))
+      this.rays.uniforms.uSun.value.set(sp3.x * 0.5 + 0.5, sp3.y * 0.5 + 0.5)
+      this.rays.uniforms.uI.value = front ? L.rays * edge : 0
+      this.rays.uniforms.uAspect.value = this.camera.aspect
+      this.rays.uniforms.uCol.value.set(L.lightCol[0], L.lightCol[1], L.lightCol[2])
     }
     this.composer.render()
   }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RoomStage, type CamMode } from '../three/Room'
+import { MOODS, type Mood } from '../three/atmos'
 import { site, sections } from '../site'
 import { go, gsap, ScrollTrigger, reduced } from '../ui'
 
@@ -11,6 +12,11 @@ export function Hero() {
   const [lost, setLost] = useState(false)
   const [mode, setModeState] = useState<CamMode>('window')
   const stageRef = useRef<RoomStage | null>(null)
+  const [mood, setMoodState] = useState<Mood>(() => (new URLSearchParams(location.search).get('mode') as Mood) || 'night')
+  const pickMood = (m: Mood) => {
+    setMoodState(m)
+    stageRef.current?.setMood(m)
+  }
   const setMode = (m: CamMode) => {
     setModeState(m)
     stageRef.current?.setMode(m)
@@ -128,6 +134,18 @@ export function Hero() {
                 onClick={() => setMode(m)}
                 aria-pressed={mode === m}
                 className={`min-h-[36px] rounded-full px-3.5 font-medium transition-colors ${mode === m ? 'bg-paper text-ink-950' : 'text-paper/80 hover:text-paper'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div role="group" aria-label="Suasana" className="no-scrollbar flex max-w-[calc(100vw-32px)] overflow-x-auto rounded-full bg-black/55 p-1 text-[13px] backdrop-blur-md">
+            {MOODS.map(({ id, label }) => (
+              <button
+                key={id}
+                onClick={() => pickMood(id)}
+                aria-pressed={mood === id}
+                className={`min-h-[36px] shrink-0 rounded-full px-3 font-medium transition-colors ${mood === id ? 'bg-paper text-ink-950' : 'text-paper/80 hover:text-paper'}`}
               >
                 {label}
               </button>

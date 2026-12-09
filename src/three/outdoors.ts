@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { rainU, rippleGround } from './rain'
 import { swayFoliage } from './wind'
 import { FAR_LAYER, FOREST_LAYER } from './reflect'
+import { MOON_DIR, skyU, lampU } from './atmos'
 
 /*
   Night outside the window: a quiet housing street at the edge of a pine forest.
@@ -20,7 +21,7 @@ const r = (a: number, b: number) => a + rand() * (b - a)
 export const intro = { start: -1 }
 export const isMobile = typeof window !== 'undefined' && (window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600)
 
-export const MOON_DIR = new THREE.Vector3(0.3, 0.3, -1).normalize()
+export { MOON_DIR }
 
 export function buildNight(scene: THREE.Scene, time: { value: number }) {
   scene.fog = new THREE.FogExp2('#0b1119', 0.03)
@@ -32,10 +33,12 @@ export function buildNight(scene: THREE.Scene, time: { value: number }) {
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { uTime: time, uMoon: { value: MOON_DIR } },
+      uniforms: { uTime: time, uMoon: { value: MOON_DIR }, ...skyU },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
       fragmentShader: /* glsl */ `
         varying vec3 vDir; uniform float uTime; uniform vec3 uMoon;
+        uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uSun; uniform vec3 uSunCol; uniform float uSunDisc; uniform float uSunGlow;
+        uniform float uStars; uniform float uMoonA; uniform float uCloud; uniform vec3 uCloudCol; uniform float uFlash;
         float h(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7)))*43758.5453); }
         float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
         float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
@@ -43,28 +46,48 @@ export function buildNight(scene: THREE.Scene, time: { value: number }) {
         float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<5;i++){ s+=a*n(p); p*=2.03; a*=.5; } return s; }
         void main(){
           float y = vDir.y;
-          vec3 c = mix(vec3(0.075,0.11,0.19), vec3(0.018,0.025,0.05), smoothstep(-0.02, 0.6, y));
-          // stars
+          // gradient: horizon colour low, zenith colour high; under the horizon a darker band
+          vec3 c = mix(uHor, uTop, pow(smoothstep(-0.02, 0.75, y), 0.7));
+          c *= mix(0.55, 1.0, smoothstep(-0.25, 0.0, y));
+          float m = dot(vDir, uSun);
+          float sm = max(m, 0.0);
+          // light scattered around the sun, warmest along the horizon
+          float horizon = 1.0 - smoothstep(0.0, 0.35, abs(y));
+          c += uSunCol * (pow(sm, 6.0) * 0.35 + pow(sm, 40.0) * 0.6 + horizon * pow(sm, 2.0) * 0.25) * uSunGlow;
+          // sun: a disc hot enough to bloom, a tight corona round it
+          float disc = smoothstep(0.99955, 0.99975, m);
+          c += uSunCol * (disc * 22.0 + pow(sm, 900.0) * 3.0) * uSunDisc;
+          // stars: two sizes, twinkling, only above the trees
           vec3 q = vDir * 420.;
           vec3 id = floor(q);
           float st = h(id);
-          float tw = 0.6 + 0.4 * sin(uTime * (1.5 + st * 3.) + st * 40.);
-          float star = step(0.9975, st) * (1.0 - smoothstep(0.0, 0.5, length(fract(q) - 0.5))) * tw;
-          c += vec3(0.85,0.9,1.) * star * smoothstep(0.03, 0.25, y);
-          // moon
-          float m = dot(vDir, uMoon);
-          c += vec3(0.55,0.65,0.85) * pow(max(m,0.), 60.) * 0.35 + vec3(0.6,0.7,0.9) * pow(max(m,0.), 6.) * 0.06;
-          float disc = smoothstep(0.99975, 0.99985, m);
-          float crater = fbm(vDir.xy * 900.) * 0.18;
-          c = mix(c, vec3(0.93,0.94,0.9) - crater, disc);
-          // thin clouds sliding left with the wind
+          float tw = 0.55 + 0.45 * sin(uTime * (1.5 + st * 3.) + st * 40.);
+          float star = step(0.9962, st) * (1.0 - smoothstep(0.0, mix(0.32, 0.55, step(0.9992, st)), length(fract(q) - 0.5))) * tw;
+          vec3 q2 = vDir * 160.; float st2 = h(floor(q2) + 3.1);
+          star += step(0.9988, st2) * (1.0 - smoothstep(0.0, 0.42, length(fract(q2) - 0.5))) * 1.6;
+          vec3 starCol = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.88, 0.75), h(id + 9.0));
+          c += starCol * star * smoothstep(0.03, 0.25, y) * uStars;
+          // a faint milky band across the stars
+          float band = exp(-pow(dot(vDir, normalize(vec3(0.6, 0.25, 0.75))) * 6.0, 2.0)) * fbm(vDir.xz * 9.0);
+          c += vec3(0.16, 0.17, 0.24) * band * uStars * smoothstep(0.05, 0.4, y) * 0.35;
+          // moon: larger disc with seas on it, a soft halo
+          float mm = dot(vDir, uMoon);
+          c += (vec3(0.55,0.65,0.85) * pow(max(mm,0.), 60.) * 0.45 + vec3(0.6,0.7,0.9) * pow(max(mm,0.), 6.) * 0.08) * uMoonA;
+          float mdisc = smoothstep(0.99905, 0.9992, mm);
+          float seas = fbm(vDir.xy * 520.) * 0.28 + fbm(vDir.xy * 1500.) * 0.08;
+          c = mix(c, (vec3(1.5, 1.5, 1.42) - seas * 1.4) * 1.1, mdisc * uMoonA);
+          // clouds sliding with the wind, lit from the sun side
           if (y > 0.) {
             vec2 uv = vDir.xz / (y + 0.15);
             uv.x += uTime * 0.01;
-            float cl = smoothstep(0.55, 0.9, fbm(uv * 1.1));
-            vec3 cc = vec3(0.16,0.19,0.27) + vec3(0.25,0.28,0.32) * pow(max(m,0.), 8.);
-            c = mix(c, cc, cl * 0.6 * smoothstep(0.0, 0.1, y));
+            float f = fbm(uv * 1.1);
+            float cl = smoothstep(0.78 - 0.5 * uCloud, 0.98 - 0.25 * uCloud, f);
+            vec3 cc = uCloudCol * (0.75 + 0.45 * f) + uSunCol * pow(sm, 4.0) * 0.6 * uSunGlow;
+            cc += vec3(0.25,0.28,0.32) * pow(max(mm,0.), 8.) * uMoonA;
+            c = mix(c, cc, cl * smoothstep(0.0, 0.12, y) * min(1.0, 0.5 + uCloud));
           }
+          // lightning lights the whole cloud deck
+          c += vec3(0.55, 0.6, 0.75) * uFlash * (0.6 + 0.8 * smoothstep(0.0, 0.5, y));
           gl_FragColor = vec4(c, 1.);
           #include <colorspace_fragment>
         }`,
@@ -335,7 +358,7 @@ function placeWorld(scene: THREE.Scene, root: THREE.Object3D, time: { value: num
         const burst = Math.sin(t * 0.43) > 0.72 ? 1 : 0
         st = burst ? (Math.sin(t * 37) * Math.sin(t * 23.3) > 0.1 ? 1 : 0.08) : 0.92 + 0.08 * Math.sin(t * 9.1)
       }
-      const v = on * st
+      const v = on * st * lampU.value
       light.intensity = 22 * v
       halo.material.opacity = 0.6 * v
       m.uniforms.uI.value = v
