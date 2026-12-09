@@ -200,6 +200,7 @@ export class RoomStage {
     const before = cp.clone()
     // ground (and the room floor)
     cp.y = Math.max(cp.y, 0.25)
+    if (this.closet) { this.camPrev.copy(cp); return } // dressing her: the house is hidden, only the ground counts
     // her house: the room is inside; walls are solid except the open window
     const inBox = (p: THREE.Vector3) => p.x > -4.75 && p.x < 4.75 && p.z > WALL_Z - 0.05 && p.z < 6.75 && p.y < 5.2
     const inRoom = (p: THREE.Vector3) => p.x > -3.35 && p.x < 3.35 && p.z > WALL_Z + WALL_D + 0.08 && p.z < 6.4 && p.y < 2.5
@@ -240,6 +241,7 @@ export class RoomStage {
   /* ---------------------------------------------------------------- avatar editor */
 
   private closet = false
+  private closetHidden: THREE.Object3D[] = []
   private closetPrev: CamMode = 'window'
   private closetSide: 'bottom' | 'right' = 'bottom'
   private customN = 0
@@ -254,6 +256,20 @@ export class RoomStage {
       this.setMode('orbit')
       const c = this.controls
       c.autoRotate = false
+      // all the way round her, from high above to down low
+      c.minPolarAngle = 0.08
+      c.maxPolarAngle = Math.PI * 0.62
+      c.rotateSpeed = 0.9
+      c.enableDamping = true
+      // her house is taken away while she is dressed, so the camera can circle her freely
+      this.closetHidden = []
+      const hb = new THREE.Box3(new THREE.Vector3(-6.5, -0.6, -0.4), new THREE.Vector3(6.5, 7.5, 8.5)), ob = new THREE.Box3()
+      for (const o of this.scene.children) {
+        if (o === this.character || o === this.marks.root || !o.visible || (o as THREE.Light).isLight) continue
+        ob.setFromObject(o)
+        if (ob.isEmpty() || ob.getSize(new THREE.Vector3()).length() > 20) continue
+        if (hb.containsBox(ob)) { o.visible = false; this.closetHidden.push(o) }
+      }
       c.target.set(0, side === 'bottom' ? 1.26 : 1.2, 0.06)
       c.minDistance = 0.55; c.maxDistance = 3.2
       if (side === 'bottom') this.camera.position.set(0.48, 1.42, 2.15)
@@ -261,6 +277,10 @@ export class RoomStage {
       c.update()
     } else {
       this.camera.clearViewOffset()
+      for (const o of this.closetHidden) o.visible = true
+      this.closetHidden = []
+      this.controls.enableDamping = false
+      this.camPrev.set(0, 1.34, 2.5)
       this.setMode(this.closetPrev)
     }
     this.resize()
@@ -1964,7 +1984,7 @@ export class RoomStage {
       // don't let the camera sit inside the window wall: pass only through the opening
       const cp = this.camera.position
       const z0 = WALL_Z - 0.06, z1 = WALL_Z + WALL_D + 0.06
-      if (this.mode === 'orbit' && cp.z > z0 && cp.z < z1) {
+      if (this.mode === 'orbit' && !this.closet && cp.z > z0 && cp.z < z1) {
         const inOpening = Math.abs(cp.x) < WIN_W - 0.05 && cp.y > SILL_Y + 0.05 && cp.y < WIN_TOP - 0.05
         if (!inOpening && Math.abs(cp.x) < 3.5) {
           const toRoom = this.lastCamZ > (z0 + z1) / 2
@@ -2000,7 +2020,8 @@ export class RoomStage {
     this.renderer.shadowMap.needsUpdate = this.frameNo % this.shadowEvery === 0
     this.composer.render()
     // catalogue pictures, one per frame, after the frame itself (never more than ~2 ms of work)
-    if (this.thumbQ.length && raw < (isMobile ? 0.03 : 0.025)) this.renderThumb()
+    // catalogue pictures: every frame while there is time to spare, otherwise every few frames
+    if (this.thumbQ.length && (raw < (isMobile ? 0.03 : 0.025) || this.frameNo % 6 === 0)) this.renderThumb()
   }
 
   start() {

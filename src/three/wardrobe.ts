@@ -16,10 +16,10 @@ import * as THREE from 'three'
 type Lit = (mat: THREE.Material, name: string) => void
 
 export type Head = 'none' | 'beanie' | 'sunhat' | 'beret' | 'cap' | 'bucket' | 'boater' | 'headband' | 'catband' | 'flowers' | 'bow' | 'clips' | 'tiara' | 'earmuffs'
-  | 'horns' | 'halo' | 'crown' | 'witch' | 'maid' | 'bunny' | 'fox'
+  | 'horns' | 'halo' | 'crown' | 'witch' | 'maid' | 'bunny' | 'fox' | 'tophat' | 'headphones' | 'sideflower' | 'twinbows' | 'starclips'
 export type Back = 'none' | 'angel' | 'devil' | 'fairy' | 'devilTail' | 'foxTail' | 'catTail' | 'bigbow'
-export type Neck = 'none' | 'scarf' | 'ribbon' | 'pendant' | 'pearls' | 'brooch'
-export type Face = 'none' | 'round' | 'sun'
+export type Neck = 'none' | 'scarf' | 'ribbon' | 'pendant' | 'pearls' | 'brooch' | 'choker' | 'locket' | 'bowtie' | 'jabot' | 'bell'
+export type Face = 'none' | 'round' | 'sun' | 'heart'
 export type Pat = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 // solid, stripes, gingham, dots, plaid, trim, maid dress (top), maid apron (skirt)
 export interface Look {
   id: number
@@ -128,7 +128,7 @@ for (let i = 0; i < 100; i++) {
   T('Kelinci Hitam', { top: '#26262b', topAcc: '#e8e8ee', topPat: 5, skirt: '#1d1d22', skirtAcc: '#e8e8ee', skirtPat: 0, head: 'bunny', headCol: '#26262b', headAcc: '#f2a7c0', neck: 'brooch', neckCol: '#c9566a' })
   T('Rubah Musim Gugur', { top: '#fbeee2', topAcc: '#c96d35', topPat: 4, skirt: '#8a3d22', skirtAcc: '#f3d4b8', skirtPat: 4, head: 'fox', headCol: '#e0823f', headAcc: '#fff3e6', neck: 'scarf', neckCol: '#c96d35', back: 'foxTail', backCol: '#e0823f' })
   T('Rubah Salju', { top: '#f7f9fc', topAcc: '#9fb2c9', topPat: 4, skirt: '#6f8199', skirtAcc: '#e9eef5', skirtPat: 4, head: 'fox', headCol: '#f4f6fa', headAcc: '#c9d4e2', neck: 'scarf', neckCol: '#9fb2c9', back: 'foxTail', backCol: '#f4f6fa' })
-  T('Kucing Hitam', { top: '#2b2b30', topAcc: '#c9566a', topPat: 5, skirt: '#1d1d22', skirtAcc: '#c9566a', skirtPat: 3, head: 'catband', headCol: '#26262b', headAcc: '#f2a7c0', neck: 'ribbon', neckCol: '#c9566a', back: 'catTail', backCol: '#26262b' })
+  T('Kucing Hitam', { top: '#2b2b30', topAcc: '#c9566a', topPat: 5, skirt: '#1d1d22', skirtAcc: '#c9566a', skirtPat: 3, head: 'catband', headCol: '#26262b', headAcc: '#f2a7c0', neck: 'bell', neckCol: '#c8473f', back: 'catTail', backCol: '#26262b' })
 }
 
 /** a look that suits the weather */
@@ -148,68 +148,100 @@ export function lookFor(mood: string, avoid = -1) {
 export type Cat = 'set' | 'head' | 'top' | 'skirt' | 'neck' | 'face' | 'ears' | 'back'
 export interface Item { key: string; cat: Cat; name: string; patch: Partial<Look> }
 
-const HEAD_NAME: Record<Head, string> = {
-  none: 'Tanpa', beanie: 'Kupluk Rajut', sunhat: 'Topi Jerami', boater: 'Topi Boater', beret: 'Beret', cap: 'Topi Bisbol',
-  bucket: 'Bucket Hat', headband: 'Bando', catband: 'Bando Telinga Kucing', flowers: 'Mahkota Bunga', bow: 'Pita Besar',
-  clips: 'Jepit Rambut', tiara: 'Tiara', earmuffs: 'Penutup Telinga',
-  horns: 'Tanduk Iblis', halo: 'Lingkaran Malaikat', crown: 'Mahkota Ratu', witch: 'Topi Penyihir', maid: 'Bando Maid',
-  bunny: 'Telinga Kelinci', fox: 'Telinga Rubah',
-}
-const BACK_NAME: Record<Back, string> = {
-  none: 'Tanpa', angel: 'Sayap Malaikat', devil: 'Sayap Iblis', fairy: 'Sayap Peri', devilTail: 'Ekor Iblis', foxTail: 'Ekor Rubah', catTail: 'Ekor Kucing', bigbow: 'Pita Punggung',
-}
-const NECK_NAME: Record<Neck, string> = { none: 'Tanpa', scarf: 'Syal Rajut', ribbon: 'Pita Kerah', pendant: 'Kalung Liontin', pearls: 'Kalung Mutiara', brooch: 'Bros Permata' }
 export const PAT_NAME = ['Polos', 'Garis', 'Gingham', 'Polkadot', 'Kotak', 'Aksen Kerah']
 
 export const ITEMS: Item[] = []
 {
-  const pick = (n: number) => THEMES.filter((_, i) => i % Math.ceil(THEMES.length / n) === 0).slice(0, n)
-  ITEMS.push({ key: 'head-none', cat: 'head', name: 'Tanpa aksesoris', patch: { head: 'none' } })
-  const EXTRA: [Head, [string, string, string][]][] = [
-    ['horns', [['#2a1a22', '#b8243a', 'Hitam'], ['#f4f0f2', '#c9566a', 'Putih'], ['#7e1a2b', '#e3c07a', 'Merah']]],
-    ['halo', [['#ffe9a8', '', 'Emas'], ['#cfe8ff', '', 'Biru'], ['#ffd0e0', '', 'Merah Muda']]],
-    ['crown', [['#e3c07a', '#b8243a', 'Emas Delima'], ['#c7ccd6', '#5aa1d6', 'Perak Safir'], ['#e3c07a', '#2f9a8e', 'Emas Zamrud']]],
-    ['witch', [['#26222e', '#8a74b8', 'Ungu'], ['#2a2320', '#d9773f', 'Labu'], ['#1f2a44', '#e3c07a', 'Bintang']]],
-    ['maid', [['#f7f5f0', '#1d1d22', 'Hitam'], ['#fbeff2', '#7c2638', 'Mawar'], ['#f2f6fa', '#2f4f7a', 'Biru']]],
-    ['bunny', [['#ffffff', '#f6b8c8', 'Putih'], ['#26262b', '#f2a7c0', 'Hitam'], ['#dcc6a8', '#fff1e0', 'Krem']]],
-    ['fox', [['#e0823f', '#fff3e6', 'Oranye'], ['#f4f6fa', '#c9d4e2', 'Salju'], ['#4a3a32', '#e8d6c4', 'Cokelat']]],
-  ]
-  for (const [h, cols] of EXTRA)
-    for (const [a, b, nm] of cols) ITEMS.push({ key: `head-${h}-${nm}`, cat: 'head', name: `${HEAD_NAME[h]} ${nm}`, patch: { head: h, headCol: a, headAcc: b || a, metal: a } })
-  for (const h of HEADS.filter((x) => x !== 'none'))
-    for (const th of pick(4)) ITEMS.push({ key: `head-${h}-${th.name}`, cat: 'head', name: `${HEAD_NAME[h]} ${th.name}`, patch: { head: h, headCol: th.a, headAcc: th.b, neckCol: th.a, metal: th.metal } })
-  for (let pat = 0; pat < 6; pat++)
-    for (const th of pick(10)) ITEMS.push({ key: `top-${pat}-${th.name}`, cat: 'top', name: `Blus ${PAT_NAME[pat]} ${th.name}`, patch: { top: pat === 0 ? th.b : th.top, topAcc: th.topAcc, topPat: pat as Pat } })
-  for (const th of pick(8)) ITEMS.push({ key: `top-full-${th.name}`, cat: 'top', name: `Blus Warna ${th.name}`, patch: { top: th.a, topAcc: th.b, topPat: 5 } })
-  for (let pat = 0; pat < 5; pat++)
-    for (const th of pick(10)) ITEMS.push({ key: `skirt-${pat}-${th.name}`, cat: 'skirt', name: `Rok ${PAT_NAME[pat]} ${th.name}`, patch: { skirt: th.skirt, skirtAcc: th.skirtAcc, skirtPat: pat as Pat } })
-  for (const [c, a, nm] of [['#1d1d22', '#f7f5f0', 'Hitam'], ['#7c2638', '#fbeff2', 'Mawar'], ['#2f4f7a', '#f2f6fa', 'Biru'], ['#3e5236', '#f1f0e4', 'Hijau']] as const) {
-    ITEMS.push({ key: `top-maid-${nm}`, cat: 'top', name: `Baju Maid ${nm}`, patch: { top: c, topAcc: a, topPat: 6 } })
-    ITEMS.push({ key: `skirt-maid-${nm}`, cat: 'skirt', name: `Rok Celemek Maid ${nm}`, patch: { skirt: c, skirtAcc: a, skirtPat: 7 } })
+  const P = (cat: Cat, key: string, name: string, patch: Partial<Look>) => ITEMS.push({ key: `${cat}-${key}`, cat, name, patch })
+  // ---- on the head: every piece has its own name
+  P('head', 'none', 'Tanpa aksesoris kepala', { head: 'none' })
+  const H = (head: Head, list: [string, string, string, string?][]) => list.forEach(([name, a, b, metal]) => P('head', `${head}-${name}`, name, { head, headCol: a, headAcc: b, metal: metal ?? a, neckCol: a }))
+  H('beanie', [['Topi Salju', '#8c2f3d', '#efe7da'], ['Kupluk Pompom Biru', '#2f5f8f', '#f2f6fa'], ['Kupluk Gunung', '#3e5236', '#dfe5cf'], ['Kupluk Perapian', '#6b4a33', '#efe2d1']])
+  H('sunhat', [['Topi Musim Panas', '#dcc38c', '#2f5f8f'], ['Topi Pantai', '#dcc38c', '#d9773f'], ['Topi Piknik', '#dcc38c', '#c9566a'], ['Topi Liburan', '#dcc38c', '#2f9a8e']])
+  H('boater', [['Topi Boater Kota', '#dcc38c', '#1f2a44'], ['Topi Boater Festival', '#dcc38c', '#b8243a'], ['Topi Boater Taman', '#dcc38c', '#5c7a4a']])
+  H('beret', [['Beret Paris', '#b8243a', '#b8243a'], ['Beret Pelukis', '#2b2b30', '#2b2b30'], ['Beret Musim Gugur', '#c96d35', '#c96d35'], ['Beret Lembut', '#e8c8cf', '#e8c8cf']])
+  H('cap', [['Topi Bisbol Merah', '#d23c4a', '#ffffff'], ['Topi Olahraga', '#2c3e7a', '#f1f3f8'], ['Topi Jalan-jalan', '#f3ebe1', '#6b4a33'], ['Topi Pagi', '#7fcfac', '#ffffff']])
+  H('bucket', [['Bucket Hat Kemah', '#5c7a4a', '#5c7a4a'], ['Bucket Hat Krem', '#e9dcc4', '#e9dcc4'], ['Bucket Hat Denim', '#3f5f88', '#3f5f88'], ['Bucket Hat Senja', '#d9773f', '#d9773f']])
+  H('headband', [['Bando Polos Hitam', '#26262b', '#26262b'], ['Bando Merah Muda', '#f2a7c0', '#f2a7c0'], ['Bando Beludru Anggur', '#6b2140', '#6b2140'], ['Bando Sekolah Biru', '#2c3e7a', '#2c3e7a']])
+  H('catband', [['Telinga Kucing Hitam', '#26262b', '#f2a7c0'], ['Telinga Kucing Putih', '#f7f7f7', '#f6b8c8'], ['Telinga Kucing Oren', '#e0904f', '#fff1e0']])
+  H('flowers', [['Mahkota Bunga Sakura', '#f6b8c8', '#ffffff'], ['Mahkota Bunga Lavender', '#b9a3e8', '#f3eff8'], ['Mahkota Bunga Matahari', '#f2cf5b', '#ffffff'], ['Mahkota Bunga Liar', '#ef9a7a', '#7fcfac']])
+  H('bow', [['Pita Rambut Merah', '#d23c4a', '#d23c4a'], ['Pita Rambut Hitam', '#26262b', '#26262b'], ['Pita Rambut Biru Langit', '#5aa1d6', '#5aa1d6'], ['Pita Rambut Krem', '#e9dcc4', '#e9dcc4']])
+  H('clips', [['Jepit Rambut Emas', '#d8b26a', '#c9566a', '#d8b26a'], ['Jepit Rambut Perak', '#cfd6de', '#5aa1d6', '#cfd6de'], ['Jepit Warna-warni', '#f2a7c0', '#7fcfac', '#d8b26a']])
+  H('tiara', [['Tiara Putri', '#f6b8c8', '#f6b8c8', '#e3c07a'], ['Tiara Es', '#a8d8ff', '#a8d8ff', '#dfe4ea'], ['Tiara Pesta', '#c9566a', '#c9566a', '#d8b26a']])
+  H('earmuffs', [['Penghangat Telinga Putih', '#f4f1ea', '#f4f1ea'], ['Penghangat Telinga Merah', '#c8473f', '#c8473f'], ['Penghangat Telinga Cokelat', '#8a6a4a', '#8a6a4a']])
+  H('horns', [['Tanduk Iblis Hitam', '#2a1a22', '#b8243a'], ['Tanduk Iblis Putih', '#f4f0f2', '#c9566a'], ['Tanduk Naga Merah', '#7e1a2b', '#e3c07a']])
+  H('halo', [['Lingkaran Malaikat Emas', '#ffe9a8', '#ffe9a8'], ['Lingkaran Cahaya Biru', '#cfe8ff', '#cfe8ff'], ['Lingkaran Cahaya Merah Muda', '#ffd0e0', '#ffd0e0']])
+  H('crown', [['Mahkota Ratu Delima', '#e3c07a', '#b8243a'], ['Mahkota Ratu Safir', '#c7ccd6', '#5aa1d6'], ['Mahkota Ratu Zamrud', '#e3c07a', '#2f9a8e']])
+  H('witch', [['Topi Penyihir Ungu', '#26222e', '#8a74b8'], ['Topi Penyihir Labu', '#2a2320', '#d9773f'], ['Topi Penyihir Malam', '#1f2a44', '#e3c07a']])
+  H('maid', [['Bando Maid Hitam', '#f7f5f0', '#1d1d22'], ['Bando Maid Mawar', '#fbeff2', '#7c2638'], ['Bando Maid Biru', '#f2f6fa', '#2f4f7a']])
+  H('bunny', [['Telinga Kelinci Putih', '#ffffff', '#f6b8c8'], ['Telinga Kelinci Hitam', '#26262b', '#f2a7c0'], ['Telinga Kelinci Krem', '#dcc6a8', '#fff1e0']])
+  H('fox', [['Telinga Rubah Oranye', '#e0823f', '#fff3e6'], ['Telinga Rubah Salju', '#f4f6fa', '#c9d4e2'], ['Telinga Rubah Hutan', '#4a3a32', '#e8d6c4']])
+  H('tophat', [['Topi Tinggi Mini Hitam', '#1d1d22', '#b8243a'], ['Topi Tinggi Mini Mawar', '#7c2638', '#fbeff2'], ['Topi Tinggi Mini Teh', '#f3ebe1', '#6b4a33']])
+  H('headphones', [['Headphone Putih', '#f4f4f6', '#7fcfac'], ['Headphone Hitam', '#26262b', '#5aa1d6'], ['Headphone Merah Muda', '#f2a7c0', '#ffffff']])
+  H('sideflower', [['Bunga Sepatu', '#e8323e', '#f2cf5b'], ['Bunga Kamelia', '#f6b8c8', '#f2cf5b'], ['Bunga Lili Putih', '#f7f5f0', '#f2cf5b']])
+  H('twinbows', [['Pita Kembar Merah', '#d23c4a', '#d23c4a'], ['Pita Kembar Hitam', '#26262b', '#26262b'], ['Pita Kembar Biru', '#2f5f8f', '#2f5f8f'], ['Pita Kembar Putih', '#f7f5f0', '#f7f5f0']])
+  H('starclips', [['Jepit Bintang Emas', '#f2cf5b', '#f2cf5b', '#d8b26a'], ['Jepit Bintang Perak', '#dfe4ea', '#dfe4ea', '#cfd6de'], ['Jepit Bintang Pelangi', '#a8d8ff', '#f2a7c0', '#d8b26a']])
+
+  // ---- tops and skirts: a style name and a plain colour name
+  const COL: Record<string, string> = {
+    Mawar: 'Merah Muda', Laut: 'Biru Laut', Lumut: 'Hijau Lumut', Senja: 'Jingga', Lavender: 'Ungu Muda', Arang: 'Hitam',
+    Matcha: 'Hijau Teh', Ceri: 'Merah Ceri', Kopi: 'Cokelat Kopi', Langit: 'Biru Langit', Madu: 'Kuning Madu', Salju: 'Putih Salju',
+    Plum: 'Ungu Plum', Tosca: 'Tosca', Krem: 'Krem', Malam: 'Biru Malam', Persik: 'Persik', Hutan: 'Hijau Hutan', Bata: 'Merah Bata',
+    Mint: 'Hijau Mint', 'Biru Tua': 'Biru Tua', Anggur: 'Merah Anggur', Pasir: 'Cokelat Pasir', Kabut: 'Abu-abu', Delima: 'Merah Delima',
   }
-  ITEMS.push({ key: 'back-none', cat: 'back', name: 'Tanpa', patch: { back: 'none' } })
-  const BACKS: [Back, [string, string][]][] = [
-    ['angel', [['#ffffff', 'Putih'], ['#fff3dc', 'Krem'], ['#e8f1ff', 'Biru Muda']]],
-    ['devil', [['#2a1420', 'Hitam'], ['#5a1220', 'Merah Tua'], ['#2c1f44', 'Ungu']]],
-    ['fairy', [['#a8ffe0', 'Hijau Pelangi'], ['#d8c8ff', 'Lavender'], ['#ffd0a0', 'Senja'], ['#a8d8ff', 'Langit']]],
-    ['devilTail', [['#2a1420', 'Hitam'], ['#7e1a2b', 'Merah']]],
-    ['foxTail', [['#e0823f', 'Oranye'], ['#f4f6fa', 'Salju']]],
-    ['catTail', [['#26262b', 'Hitam'], ['#dcc6a8', 'Krem'], ['#9a9aa2', 'Abu']]],
-    ['bigbow', [['#f7f5f0', 'Putih'], ['#c9566a', 'Mawar'], ['#2f4f7a', 'Biru'], ['#1d1d22', 'Hitam']]],
-  ]
-  for (const [b, cols] of BACKS) for (const [c, nm] of cols) ITEMS.push({ key: `back-${b}-${nm}`, cat: 'back', name: `${BACK_NAME[b]} ${nm}`, patch: { back: b, backCol: c } })
-  ITEMS.push({ key: 'neck-none', cat: 'neck', name: 'Tanpa aksesoris', patch: { neck: 'none' } })
-  for (const n of NECKS.filter((x) => x !== 'none'))
-    for (const th of pick(5)) ITEMS.push({ key: `neck-${n}-${th.name}`, cat: 'neck', name: `${NECK_NAME[n]} ${th.name}`, patch: { neck: n, neckCol: th.a, metal: th.metal } })
-  ITEMS.push({ key: 'face-none', cat: 'face', name: 'Tanpa kacamata', patch: { face: 'none' } })
-  for (const [c, nm] of [['#d8b26a', 'Emas'], ['#cfd6de', 'Perak'], ['#2b2b30', 'Hitam'], ['#9a5b3a', 'Tembaga'], ['#c9566a', 'Mawar']] as const)
-    ITEMS.push({ key: `face-round-${nm}`, cat: 'face', name: `Kacamata Bulat ${nm}`, patch: { face: 'round', faceCol: c } })
-  for (const [c, nm] of [['#1b1f28', 'Gelap'], ['#3a2618', 'Cokelat'], ['#1f3550', 'Biru'], ['#4a1f2c', 'Merah Anggur']] as const)
-    ITEMS.push({ key: `face-sun-${nm}`, cat: 'face', name: `Kacamata Hitam ${nm}`, patch: { face: 'sun', faceCol: c } })
-  ITEMS.push({ key: 'ears-none', cat: 'ears', name: 'Tanpa anting', patch: { ears: false } })
-  for (const st of ['drop', 'hoop', 'stud'] as const)
-    for (const [m, g, nm] of [['#d8b26a', '#c9566a', 'Emas Mawar'], ['#cfd6de', '#5aa1d6', 'Perak Biru'], ['#d8b26a', '#2f9a8e', 'Emas Tosca'], ['#cfd6de', '#f4efe6', 'Perak Mutiara']] as const)
-      ITEMS.push({ key: `ears-${st}-${nm}`, cat: 'ears', name: `Anting ${st === 'drop' ? 'Tetes' : st === 'hoop' ? 'Lingkar' : 'Tusuk'} ${nm}`, patch: { ears: true, earStyle: st, metal: m, earCol: g } })
+  const pick = (n: number) => THEMES.filter((_, i) => i % Math.ceil(THEMES.length / n) === 0).slice(0, n)
+  const TOP_STYLE = ['Blus Polos', 'Blus Pelaut', 'Blus Piknik', 'Blus Polkadot', 'Blus Kotak Sekolah', 'Blus Kerah Warna']
+  for (let pat = 0; pat < 6; pat++)
+    for (const th of pick(10)) P('top', `${pat}-${th.name}`, `${TOP_STYLE[pat]} ${COL[th.name]}`, { top: pat === 0 ? th.b : th.top, topAcc: th.topAcc, topPat: pat as Pat })
+  for (const th of pick(8)) P('top', `full-${th.name}`, `Blus Musim Dingin ${COL[th.name]}`, { top: th.a, topAcc: th.b, topPat: 5 })
+  const SKIRT_STYLE = ['Rok Lipit', 'Rok Pelaut', 'Rok Piknik', 'Rok Polkadot', 'Rok Kotak Sekolah']
+  for (let pat = 0; pat < 5; pat++)
+    for (const th of pick(10)) P('skirt', `${pat}-${th.name}`, `${SKIRT_STYLE[pat]} ${COL[th.name]}`, { skirt: th.skirt, skirtAcc: th.skirtAcc, skirtPat: pat as Pat })
+  for (const [c, a, nm] of [['#1d1d22', '#f7f5f0', 'Hitam'], ['#7c2638', '#fbeff2', 'Merah Anggur'], ['#2f4f7a', '#f2f6fa', 'Biru'], ['#3e5236', '#f1f0e4', 'Hijau']] as const) {
+    P('top', `maid-${nm}`, `Seragam Maid ${nm}`, { top: c, topAcc: a, topPat: 6 })
+    P('skirt', `maid-${nm}`, `Rok Celemek ${nm}`, { skirt: c, skirtAcc: a, skirtPat: 7 })
+  }
+
+  // ---- at the neck
+  P('neck', 'none', 'Tanpa aksesoris leher', { neck: 'none' })
+  const N = (neck: Neck, list: [string, string, string?][]) => list.forEach(([name, c, metal]) => P('neck', `${neck}-${name}`, name, { neck, neckCol: c, metal: metal ?? '#d8b26a' }))
+  N('scarf', [['Syal Salju', '#c8473f'], ['Syal Musim Dingin', '#2f3b5c'], ['Syal Garis Hangat', '#5c7a4a'], ['Syal Nenek', '#8a6a4a'], ['Syal Perapian', '#d9773f']])
+  N('ribbon', [['Pita Kerah Sekolah', '#2c3e7a'], ['Pita Kerah Manis', '#f2a7c0'], ['Pita Kerah Pesta', '#b8243a'], ['Pita Kerah Hitam', '#26262b'], ['Pita Kerah Hijau', '#3e5236']])
+  N('pendant', [['Kalung Permata Delima', '#b8243a'], ['Kalung Permata Safir', '#2f5f8f', '#cfd6de'], ['Kalung Permata Zamrud', '#2f9a8e'], ['Kalung Permata Ametis', '#8a74b8', '#cfd6de'], ['Kalung Permata Topaz', '#e8a33c']])
+  N('pearls', [['Kalung Mutiara Laut', '#f4efe6'], ['Kalung Mutiara Ratu', '#f4efe6', '#e3c07a']])
+  N('brooch', [['Bros Bunga Mawar', '#c9566a'], ['Bros Bulan Biru', '#5aa1d6', '#cfd6de'], ['Bros Daun Emas', '#5c7a4a'], ['Bros Kristal Ungu', '#8a74b8', '#cfd6de']])
+  N('choker', [['Choker Hati', '#c9566a'], ['Choker Bulan Sabit', '#e3c07a', '#cfd6de'], ['Choker Beludru Hitam', '#26262b']])
+  N('locket', [['Kalung Loket Hati Emas', '#d8b26a'], ['Kalung Loket Hati Perak', '#cfd6de', '#cfd6de'], ['Kalung Loket Mawar', '#c9566a']])
+  N('bowtie', [['Dasi Kupu-kupu Hitam', '#26262b'], ['Dasi Kupu-kupu Merah', '#b8243a'], ['Dasi Kupu-kupu Kotak', '#2c3e7a']])
+  N('jabot', [['Renda Kerah Ratu', '#f7f5f0', '#e3c07a'], ['Renda Kerah Krem', '#efe2d1']])
+  N('bell', [['Kalung Lonceng Kucing', '#c8473f'], ['Kalung Lonceng Biru', '#2f5f8f']])
+
+  // ---- glasses
+  P('face', 'none', 'Tanpa kacamata', { face: 'none' })
+  for (const [c, nm] of [['#d8b26a', 'Kacamata Baca Emas'], ['#cfd6de', 'Kacamata Bulat Perak'], ['#2b2b30', 'Kacamata Kutu Buku'], ['#9a5b3a', 'Kacamata Kayu'], ['#c9566a', 'Kacamata Manis']] as const)
+    P('face', nm, nm, { face: 'round', faceCol: c })
+  for (const [c, nm] of [['#1b1f28', 'Kacamata Hitam Pantai'], ['#3a2618', 'Kacamata Hitam Gurun'], ['#1f3550', 'Kacamata Hitam Laut'], ['#4a1f2c', 'Kacamata Hitam Malam']] as const)
+    P('face', nm, nm, { face: 'sun', faceCol: c })
+  for (const [c, nm] of [['#ff7aa2', 'Kacamata Hati Merah Muda'], ['#e8323e', 'Kacamata Hati Merah']] as const)
+    P('face', nm, nm, { face: 'heart', faceCol: c })
+
+  // ---- earrings
+  P('ears', 'none', 'Tanpa anting', { ears: false })
+  const E = (st: 'drop' | 'hoop' | 'stud', list: [string, string, string][]) => list.forEach(([name, m, g]) => P('ears', name, name, { ears: true, earStyle: st, metal: m, earCol: g }))
+  E('drop', [['Anting Tetes Delima', '#d8b26a', '#c9566a'], ['Anting Tetes Embun', '#cfd6de', '#5aa1d6'], ['Anting Tetes Zamrud', '#d8b26a', '#2f9a8e'], ['Anting Tetes Mutiara', '#cfd6de', '#f4efe6']])
+  E('hoop', [['Anting Lingkar Emas', '#d8b26a', '#d8b26a'], ['Anting Lingkar Perak', '#cfd6de', '#cfd6de']])
+  E('stud', [['Anting Tusuk Berlian', '#cfd6de', '#eef6ff'], ['Anting Tusuk Mawar', '#d8b26a', '#c9566a'], ['Anting Tusuk Safir', '#cfd6de', '#2f5f8f']])
+
+  // ---- on her back
+  P('back', 'none', 'Tanpa aksesoris punggung', { back: 'none' })
+  const B = (back: Back, list: [string, string][]) => list.forEach(([name, c]) => P('back', `${back}-${name}`, name, { back, backCol: c }))
+  B('angel', [['Sayap Malaikat', '#ffffff'], ['Sayap Fajar', '#fff3dc'], ['Sayap Awan', '#e8f1ff']])
+  B('devil', [['Sayap Kelelawar', '#2a1420'], ['Sayap Iblis Merah', '#5a1220'], ['Sayap Bayangan', '#2c1f44']])
+  B('fairy', [['Sayap Peri Embun', '#a8ffe0'], ['Sayap Peri Lavender', '#d8c8ff'], ['Sayap Peri Senja', '#ffd0a0'], ['Sayap Kupu-kupu Langit', '#a8d8ff']])
+  B('devilTail', [['Ekor Iblis Hitam', '#2a1420'], ['Ekor Iblis Merah', '#7e1a2b']])
+  B('foxTail', [['Ekor Rubah Oranye', '#e0823f'], ['Ekor Rubah Salju', '#f4f6fa']])
+  B('catTail', [['Ekor Kucing Hitam', '#26262b'], ['Ekor Kucing Krem', '#dcc6a8'], ['Ekor Kucing Abu', '#9a9aa2']])
+  B('bigbow', [['Pita Punggung Putih', '#f7f5f0'], ['Pita Punggung Mawar', '#c9566a'], ['Pita Punggung Biru', '#2f5f8f'], ['Pita Punggung Hitam', '#1d1d22']])
 }
 export const SETS: Item[] = LOOKS.map((l) => ({ key: `set-${l.id}`, cat: 'set' as Cat, name: l.name, patch: {} }))
 /** is this item part of the look she is wearing? */
@@ -884,6 +916,96 @@ export class LookSet {
         }
         break
       }
+      case 'tophat': {
+        // a little top hat sitting at a jaunty angle on one side of her head
+        fit = undefined
+        const felt = this.toon('Hat', { map: feltTex(main) })
+        const h = this.onHair(new THREE.Vector3(0.42, 0.88, 0.12), 0.002)
+        const hat = new THREE.Group(); hat.position.copy(h.p); hat.quaternion.copy(h.q)
+        const crown = this.mesh(new THREE.CylinderGeometry(0.036, 0.04, 0.055, 28), felt, 0.0018)
+        crown.position.y = 0.03
+        const brim = this.mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.004, 32), felt, 0.0018)
+        brim.position.y = 0.003
+        const rib = this.mesh(new THREE.CylinderGeometry(0.0405, 0.0405, 0.012, 28, 1, true), this.toon('Ribbon', { color: acc }), 0)
+        rib.position.y = 0.012
+        const fl = this.bow(this.toon('Ribbon', { color: acc }), 0.009, false)
+        fl.position.set(0.038, 0.014, 0.01); fl.rotation.y = Math.PI / 2
+        hat.add(crown, brim, rib, fl)
+        g.add(hat)
+        break
+      }
+      case 'headphones': {
+        // a band over the top of her hair and a cup over each ear
+        fit = undefined
+        const shell = this.toon('Hat', { color: main })
+        const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(acc).multiplyScalar(1.6) })
+        ;(glow as unknown as { __snow: boolean }).__snow = true
+        this.mats.push(glow)
+        const pts: THREE.Vector3[] = []
+        for (let i = 0; i <= 24; i++) { const th = 0.04 * Math.PI + (i / 24) * 0.92 * Math.PI; pts.push(this.onHair(new THREE.Vector3(Math.cos(th), Math.sin(th), -0.05 * Math.sin(th)), 0.012).p) }
+        const bc = new THREE.CatmullRomCurve3(pts)
+        g.add(this.mesh(new THREE.TubeGeometry(bc, 48, 0.0065, 8, false), shell, 0.0016))
+        for (const sd of [-1, 1]) {
+          const h = this.onHair(new THREE.Vector3(sd, -0.12, -0.04), 0.016)
+          const cup = new THREE.Group(); cup.position.copy(h.p)
+          cup.lookAt(h.p.clone().add(new THREE.Vector3(sd, 0, 0)))
+          const body = this.mesh(new THREE.CylinderGeometry(0.032, 0.034, 0.022, 28), shell, 0.0018)
+          body.rotation.x = Math.PI / 2
+          const ring = this.mesh(new THREE.TorusGeometry(0.022, 0.0028, 8, 28), glow, 0)
+          ring.position.z = 0.0115
+          cup.add(body, ring)
+          g.add(cup)
+        }
+        break
+      }
+      case 'sideflower': {
+        // one big flower above her left ear
+        fit = undefined
+        const h = this.onHair(new THREE.Vector3(-0.82, 0.42, 0.32), 0.012)
+        const fl = new THREE.Group(); fl.position.copy(h.p); fl.quaternion.copy(h.q); fl.rotateX(-Math.PI / 2)
+        const pm = this.toon('Hat', { color: main, side: THREE.DoubleSide })
+        for (let ring = 0; ring < 2; ring++)
+          for (let k = 0; k < 6; k++) {
+            const b2 = (k / 6) * Math.PI * 2 + ring * 0.5
+            const pt = this.mesh(new THREE.SphereGeometry(0.016 - ring * 0.004, 12, 8), pm, 0.0012)
+            pt.scale.set(1, 0.55, 0.22); pt.position.set(Math.cos(b2) * (0.016 - ring * 0.006), Math.sin(b2) * (0.016 - ring * 0.006), ring * 0.004); pt.rotation.z = b2
+            fl.add(pt)
+          }
+        const c = this.mesh(new THREE.SphereGeometry(0.006, 10, 8), this.toon('Hat', { color: acc }), 0)
+        c.position.z = 0.009; fl.add(c)
+        const leaf = this.mesh(new THREE.SphereGeometry(0.014, 10, 8), this.toon('Hat', { color: '#5f8a4a' }), 0.001)
+        leaf.scale.set(0.45, 1, 0.18); leaf.position.set(0.02, -0.012, -0.003); leaf.rotation.z = -1
+        fl.add(leaf)
+        g.add(fl)
+        break
+      }
+      case 'twinbows': {
+        // a bow on each side where her twin tails start, tails swinging
+        fit = undefined
+        const m = this.toon('Ribbon', { color: main })
+        for (const sd of [-1, 1]) {
+          const h = this.onHair(new THREE.Vector3(sd * 0.78, 0.18, -0.52), 0.012)
+          const holder = new THREE.Group(); holder.position.copy(h.p); holder.quaternion.copy(h.q); holder.rotateX(-Math.PI / 2)
+          holder.add(this.bow(m, 0.022))
+          g.add(holder)
+        }
+        break
+      }
+      case 'starclips': {
+        fit = undefined
+        const sh = new THREE.Shape()
+        for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.0045 : 0.011; if (i === 0) sh.moveTo(Math.cos(a) * r, Math.sin(a) * r); else sh.lineTo(Math.cos(a) * r, Math.sin(a) * r) }
+        const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.003, bevelEnabled: true, bevelSize: 0.001, bevelThickness: 0.001, bevelSegments: 1 })
+        const cols = [main, acc, main]
+        ;[[0.55, 0.3, 0.75], [0.66, 0.1, 0.7], [0.45, 0.5, 0.72]].forEach(([x, y, z], i) => {
+          const h = this.onHair(new THREE.Vector3(x, y, z), 0.006)
+          const st = this.mesh(geo, this.shiny(cols[i], 0.2, 0.6), 0.001)
+          st.position.copy(h.p); st.quaternion.copy(h.q); st.rotateX(-Math.PI / 2); st.rotateZ(i * 0.4)
+          st.scale.setScalar(i === 1 ? 0.8 : 1)
+          g.add(st)
+        })
+        break
+      }
       case 'earmuffs': {
         fit = undefined
         const bandM = this.toon('Hat', { color: '#3b3b44' })
@@ -924,16 +1046,16 @@ export class LookSet {
         const ring: THREE.Vector3[] = []
         for (let i = 0; i < 28; i++) {
           const a = (i / 28) * Math.PI * 2
-          const rr = F.collarAt(a) + 0.019
-          ring.push(new THREE.Vector3(Math.sin(a) * rr, -Math.max(0, Math.cos(a)) * 0.03, Math.cos(a) * rr))
+          const rr = F.collarAt(a) + 0.013
+          ring.push(new THREE.Vector3(Math.sin(a) * rr, 0.006 - Math.max(0, Math.cos(a)) * 0.022, Math.cos(a) * rr))
         }
-        const loop = this.mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ring, true), 80, 0.022, 12, true), sm, 0.002)
-        loop.scale.y = 1.15
+        const loop = this.mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ring, true), 80, 0.016, 12, true), sm, 0.0018)
+        loop.scale.y = 1.2
         g.add(loop)
         // the hanging end swings
         const piv = new THREE.Group(); piv.position.set(-Math.sin(0.45) * (F.collarAt(-0.45) + 0.03), -0.03, Math.cos(0.45) * (F.collarAt(-0.45) + 0.03))
-        const end = this.mesh(new THREE.BoxGeometry(0.048, 0.16, 0.014), sm, 0.0018)
-        end.position.y = -0.08; piv.add(end)
+        const end = this.mesh(new THREE.BoxGeometry(0.036, 0.12, 0.01), sm, 0.0016)
+        end.position.y = -0.06; piv.add(end)
         g.add(piv)
         this.dangles.push(new Dangle(piv, 1.0, 0.9))
         break
@@ -954,11 +1076,66 @@ export class LookSet {
         g.add(b)
         break
       }
+      case 'choker':
+      case 'bell': {
+        // a thin band snug round the top of her collar, a charm (or a bell) at the front
+        const m = this.toon('Ribbon', { color: L.neckCol })
+        const ring: THREE.Vector3[] = []
+        for (let i = 0; i < 36; i++) { const a = (i / 36) * Math.PI * 2; const rr = F.collarAt(a) + 0.004; ring.push(new THREE.Vector3(Math.sin(a) * rr, 0.014, Math.cos(a) * rr)) }
+        const band = this.mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ring, true), 72, L.neck === 'bell' ? 0.0045 : 0.0032, 8, true), m, 0.0012)
+        band.scale.y = 1.6
+        g.add(band)
+        const piv = new THREE.Group(); piv.position.set(0, 0.008, F.collarAt(0) + 0.008)
+        if (L.neck === 'bell') {
+          const bell = this.mesh(new THREE.SphereGeometry(0.0085, 14, 10), this.shiny('#e3c07a', 0.2, 0.95), 0)
+          bell.position.y = -0.008
+          const slit = this.mesh(new THREE.BoxGeometry(0.0012, 0.006, 0.004), this.shiny('#3a2a10', 0.5, 0.3), 0)
+          slit.position.set(0, -0.012, 0.007)
+          piv.add(bell, slit)
+        } else {
+          const hs = new THREE.Shape(); hs.moveTo(0, -0.006); hs.bezierCurveTo(0.008, 0, 0.007, 0.007, 0, 0.003); hs.bezierCurveTo(-0.007, 0.007, -0.008, 0, 0, -0.006)
+          const charm = this.mesh(new THREE.ExtrudeGeometry(hs, { depth: 0.002, bevelEnabled: true, bevelSize: 0.0008, bevelThickness: 0.0008, bevelSegments: 1 }), this.shiny(L.metal, 0.2, 0.9), 0)
+          charm.position.y = -0.009
+          piv.add(charm)
+        }
+        g.add(piv)
+        this.dangles.push(new Dangle(piv, 2.0, 0.2))
+        break
+      }
+      case 'bowtie': {
+        const m = this.toon('Ribbon', { color: L.neckCol })
+        const b = new THREE.Group()
+        for (const sd of [-1, 1]) {
+          const wing = this.mesh(new THREE.ConeGeometry(0.011, 0.024, 4, 1), m, 0.0012)
+          wing.rotation.z = sd * Math.PI / 2; wing.scale.set(1, 1, 0.35); wing.position.x = sd * 0.012
+          b.add(wing)
+        }
+        const knot = this.mesh(new THREE.BoxGeometry(0.008, 0.009, 0.005), m, 0.001)
+        b.add(knot)
+        b.position.set(0, 0.0, F.collarAt(0) + 0.005)
+        g.add(b)
+        break
+      }
+      case 'jabot': {
+        // a cascade of lace frills down the front of her collar, held by a brooch
+        const lace = this.toon('Ribbon', { color: L.neckCol, side: THREE.DoubleSide })
+        for (let i = 0; i < 4; i++) {
+          const fr = this.mesh(new THREE.ConeGeometry(0.018 + i * 0.004, 0.022, 16, 1, true), lace, 0.0010)
+          fr.scale.set(1, 1, 0.4)
+          fr.position.set(0, -0.012 - i * 0.015, F.chestZ(C.y - 0.012 - i * 0.015) - C.z + 0.007)
+          g.add(fr)
+        }
+        const gem = this.mesh(new THREE.OctahedronGeometry(0.0065, 1), this.shiny(L.metal, 0.15, 0.6), 0)
+        gem.position.set(0, -0.002, F.collarAt(0) + 0.008)
+        g.add(gem)
+        break
+      }
       case 'pearls':
-      case 'pendant': {
+      case 'pendant':
+      case 'locket': {
         // a string resting on the collar and down onto the chest, made from the real front surface
         const pts: THREE.Vector3[] = []
-        const drop = L.neck === 'pendant' ? 0.075 : 0.035
+        const drop = L.neck === 'pearls' ? 0.035 : 0.07
         for (let i = 0; i <= 24; i++) {
           const a = -Math.PI + (i / 24) * Math.PI * 2
           const front = Math.max(0, Math.cos(a))
@@ -983,8 +1160,15 @@ export class LookSet {
           const chain = this.mesh(new THREE.TubeGeometry(curve, 96, 0.0011, 5, false), this.shiny(L.metal), 0)
           g.add(chain)
           const piv = new THREE.Group(); piv.position.copy(curve.getPoint(0.5))
-          const gem = this.mesh(new THREE.OctahedronGeometry(0.008, 0), this.shiny(L.neckCol, 0.04, 0.2), 0)
-          gem.scale.set(0.8, 1.25, 0.6); gem.position.y = -0.011
+          let gem: THREE.Object3D
+          if (L.neck === 'locket') {
+            const hs = new THREE.Shape(); hs.moveTo(0, -0.009); hs.bezierCurveTo(0.012, 0, 0.01, 0.01, 0, 0.0045); hs.bezierCurveTo(-0.01, 0.01, -0.012, 0, 0, -0.009)
+            gem = this.mesh(new THREE.ExtrudeGeometry(hs, { depth: 0.003, bevelEnabled: true, bevelSize: 0.001, bevelThickness: 0.001, bevelSegments: 2 }), this.shiny(L.neckCol, 0.18, 0.9), 0)
+            gem.position.y = -0.012
+          } else {
+            gem = this.mesh(new THREE.OctahedronGeometry(0.008, 0), this.shiny(L.neckCol, 0.04, 0.2), 0)
+            gem.scale.set(0.8, 1.25, 0.6); gem.position.y = -0.011
+          }
           const ring = this.mesh(new THREE.TorusGeometry(0.003, 0.001, 6, 12), this.shiny(L.metal), 0)
           ring.position.y = -0.002
           piv.add(gem, ring); g.add(piv)
@@ -1011,6 +1195,27 @@ export class LookSet {
     ;(lensM as unknown as { __snow: boolean }).__snow = true
     this.mats.push(lensM)
     const r = L.face === 'sun' ? 0.023 : 0.02
+    if (L.face === 'heart') {
+      const hs = new THREE.Shape(); hs.moveTo(0, -0.019); hs.bezierCurveTo(0.026, 0, 0.022, 0.022, 0, 0.01); hs.bezierCurveTo(-0.022, 0.022, -0.026, 0, 0, -0.019)
+      const lensH = new THREE.MeshPhysicalMaterial({ color: L.faceCol ?? '#ff7aa2', transparent: true, opacity: 0.72, roughness: 0.05, envMapIntensity: 1.4, depthWrite: false })
+      ;(lensH as unknown as { __snow: boolean }).__snow = true
+      this.mats.push(lensH)
+      const fm = this.shiny('#f4f0f2', 0.3, 0.2)
+      for (const sd of [-1, 1]) {
+        const lens = this.mesh(new THREE.ShapeGeometry(hs, 16), lensH, 0)
+        lens.position.set(sd * F.eyeX, 0, 0); lens.renderOrder = 10
+        const rim = this.mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hs.getPoints(24).map((v) => new THREE.Vector3(v.x, v.y, 0)), true), 48, 0.0013, 6, true), fm, 0)
+        rim.position.copy(lens.position)
+        const arm = this.mesh(new THREE.BoxGeometry(0.0022, 0.0024, 0.12), fm, 0)
+        arm.position.set(sd * (F.eyeX + 0.024), 0.004, -0.06)
+        g.add(lens, rim, arm)
+      }
+      const bridge = this.mesh(new THREE.TorusGeometry(F.eyeX - 0.022, 0.0013, 6, 12, Math.PI), fm, 0)
+      bridge.position.y = 0.006; g.add(bridge)
+      g.position.set(F.cx, F.eyeY, F.eyeZ + 0.026)
+      this.place(g, this.bones.head)
+      return
+    }
     for (const sd of [-1, 1]) {
       const rim = this.mesh(new THREE.TorusGeometry(r, 0.0016, 8, 32), frameM, 0)
       rim.position.set(sd * F.eyeX, 0, 0)
